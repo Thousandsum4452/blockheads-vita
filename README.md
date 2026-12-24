@@ -1,0 +1,231 @@
+# Blockheads Vita
+
+Play **your own copy** of The Blockheads on a PS Vita. Fully offline, single player, with buttons or with touch.
+
+**[Download the newest version](https://github.com/Thousandsum4452/blockheads-vita/releases/latest/download/blockheads-vita.vpk)** (alpha) · [All versions](https://github.com/Thousandsum4452/blockheads-vita/releases) · [What's new](CHANGELOG.md)
+
+Nothing of the game is in this app: you bring your own APK of the Android version, 1.7.6.
+
+> **This is an early version.** Make a backup of your worlds before you install a new one (every world has a BACKUP button). 0.8.0 was played on a real Vita without a crash: 50 to 60 pictures a second in a normal world, 31 to 58 in a very large one. The new parts of 0.9.0 were only checked on a PC so far.
+
+- Everything works **with buttons alone**, and everything works **with touch alone**. The bottom of the screen says what each button does.
+- The camera on the right stick, a map, and L / R for your items.
+- **Creative mode** for each world: every item, no hunger, no damage.
+- Your Blockheads **go on working while the game is closed**, as on the phone.
+- **Backups**, and a folder for adding and sharing worlds.
+
+## What you need
+
+1. **A PS Vita that runs homebrew.** If yours can't yet, follow [vita.hacks.guide](https://vita.hacks.guide/). PS TV: not tested.
+2. **[VitaShell](https://github.com/TheOfficialFloW/VitaShell/releases)**, to install the app and copy files.
+3. **[kubridge](https://github.com/bythos14/kubridge/releases) 0.3 or newer:** put `kubridge.skprx` in `ur0:tai/`, add the line `ur0:tai/kubridge.skprx` under `*KERNEL` in `ur0:tai/config.txt`, then restart the Vita. Is there also a `config.txt` in `ux0:tai/`? Then add the line there.
+4. **libshacccg.suprx** in `ur0:data/`. The app [ShaRKBR33D](https://github.com/Rinnegatamante/ShaRKBR33D) puts it there for you.
+5. **Your own APK** of The Blockheads for Android, version **1.7.6**. Other versions don't work. Please don't ask for the APK here: it can't be shared.
+6. About 200 MB of free space on the memory card.
+
+## Install
+
+1. Download `blockheads-vita.vpk`, the link at the top.
+2. Open VitaShell and press START. Set "SELECT button" to USB and press circle. Connect the Vita to your PC with a USB cable and press SELECT: the Vita is now a drive on your PC.
+3. Copy `blockheads-vita.vpk` to that drive.
+4. Open the folder `data` on the drive, make a folder called `blockheads` in it, and copy your APK into that. Rename the APK to `game.apk`.
+5. Eject the drive on your PC and press circle on the Vita.
+6. In VitaShell, open `ux0:`, go to `blockheads-vita.vpk`, press cross and confirm.
+7. Start **Blockheads Vita**. The first start copies files and prepares the graphics, which can take a few minutes. Leave it on.
+
+No cable? Set "SELECT button" to FTP instead and copy the files over Wi-Fi with a program such as WinSCP or FileZilla.
+
+**A newer version** goes over the old one. Your worlds and settings stay.
+
+## How to play
+
+Everything can be done with buttons alone, and everything can be done with touch alone. The bottom of the screen always says what the
+buttons do at that moment. Pause menu, **Controls** has two pages (L / R): **Buttons**, where every button can be changed, and
+**Options** for everything else, such as **Button hints** on or off. **Info: how to play** has six short pages.
+
+**In a world**
+
+| Button | What it does |
+| --- | --- |
+| Left stick | Walk, jump and climb. Next to a ladder: up or down steps onto it |
+| Right stick | Move the camera: look around without walking. The view comes back when he walks, or with Circle |
+| D-pad | Move the square marker (yellow: there is something to do there; white: walk there) |
+| Cross | Use the item you hold on the marked square; opens chests and benches. Hold it and move the marker to do several squares |
+| L / R | Previous / next item. Of a basket they only take what is in its **gold slot** (see *Quick draw*) |
+| L or R, held | Go to your previous / next Blockhead |
+| L + R together | Empty hand. L or R after that brings the last item back |
+| Triangle | Inventory |
+| Triangle, held | The character page: sleep, needs, name, get a workbench. A ring on the hint fills up while you hold. Triangle again or Circle closes it |
+| Square | Eat or use the item you hold |
+| Circle | Close a window; stop what your Blockhead is doing; bring the camera back to him; hide the marker |
+| Start | Pause menu |
+| Select | Zoom: normal, further away, map (sticks or D-pad move the map) |
+
+With the **camera** item in his hand: Square, then the sticks move the picture, Select changes how close it is, and Cross takes the photo.
+Photos are PNG files in `ux0:data/blockheads/photos`.
+
+**In the inventory (Triangle) and in chests (Cross on the chest)**
+
+| Button | What it does |
+| --- | --- |
+| D-pad | Go to a slot |
+| Cross | Pick up a stack / put it down. Put into the bar on the right side, it is also in your hand |
+| Square | Take half / put down one |
+| Triangle | Quick move: to the chest and back; without a chest between bar and baskets; clothes on and off |
+| L / R | To the other side: your things / the chest. Without a chest: to your Blockheads (Cross on one again: Sleep and needs) |
+| Select | Without a chest: throw out the stack the picker is on, or what you carry. With a chest: store all that is in your baskets (nothing in the baskets: the stacks of which the chest already has some; never tools) |
+| Circle | Put back what you carry; again: close |
+
+**Quick draw**
+
+The slot right beside each basket is gold. Put there what you use most (pickaxe, spade, torches): L and R go through the row at the side of the
+screen and, for each basket, stop only at its gold slot. An empty gold slot is skipped. The rest of the basket is one press further: Triangle,
+go to it, Cross twice (or drag it), or tap it. Rather have L and R go through everything, as before? Pause menu, **Controls**, Options, **Baskets, L / R**:
+*Every slot*.
+
+**Creative mode**
+
+An option of each world, off until you switch it on: pause menu, **Controls**, press L or R for *Options*, **Creative mode**. A backup of the world is
+made first, by itself. From then on in that world: every item of the game, no hunger, tiredness or damage, tools and
+clothes stay whole, and digging takes no time. Switch it off in the same place; what you took stays.
+
+Triangle opens a chest with every item, and your own slots and baskets open beside it.
+
+| In the chest with every item | What it does |
+| --- | --- |
+| D-pad or left stick | Go to an item; its name is at the top. At the right edge you walk on into your own slots, and from there back |
+| Cross | Take one |
+| Triangle | Take a full stack (99), straight to your own bar |
+| L / R | The next of the eight pages: blocks, workbenches, tools and weapons, crafted things, food and plants, clothes, metals and coins, machines |
+| Right stick | Scroll, on the pages that are longer than the screen |
+| Square | Jump to your own slots, and back |
+| Circle | Close both |
+
+In your own slots everything works as always. Too much of something? Pick it up with Cross, go over to the chest with it and press Cross again: it is gone then.
+
+By touch: tap the hand, **ALL ITEMS**. Tap one of the pictures at the top for its page, tap an item, then **TAKE ONE** or **FULL STACK** (tapping it
+twice takes one); drag to scroll. Your own things can be dragged around meanwhile. Not in the chest, because the game makes them in
+another way: animals in cages, mixed paint colours, and paintings.
+
+**With touch only**
+
+| What | How |
+| --- | --- |
+| Walk, dig, place, open | Tap the square. The big arrows walk too |
+| Zoom, map | Two fingers together or apart |
+| Character page | Tap the picture of your Blockhead on the left |
+| Other Blockhead | Tap his picture |
+| Inventory | Tap the hand: all baskets and clothes open. Drag things to where they should go |
+| Throw something away | Tap the hand, **THROW AWAY**, then the item |
+| Put your baskets into a chest | Open the chest, **STORE ALL** |
+| Save and close | Pause menu, **SAVE & QUIT** (press twice). In the list of worlds: **CLOSE GAME** |
+
+The words in capitals are buttons this port adds. **SAVE & QUIT** takes the place of "Links...", and **CLOSE GAME** that of
+"More games!"; both only opened web pages. To have the menus as they were: Controls, Options, **Touch buttons**: Off.
+
+**In menus, windows and pop-ups**
+
+| Button | What it does |
+| --- | --- |
+| D-pad | Go to another button (the glowing one is selected); left and right also change sliders and choices |
+| Cross | Press it |
+| Circle | Back |
+| L / R | Main menu: other worlds, "Join world" and "Create world". Workbench: how many to make |
+
+Names and signs are typed with the Vita's own keyboard. On a sign Enter begins a new line; **close the keyboard** when the text is done, then press **OK**.
+
+**Change any button of the world:** pause menu, **Controls**. "Back to standard" brings the table above back. The same page has:
+
+- **Right stick** (and the left one, and the D-pad): walk, move the marker, **move the camera**, or nothing.
+- **Stick speed**: a slider from 1 to 10 for the camera, the map and a marker that is moved with a stick. Left and right move it, or a finger.
+- **Camera returns**: when he walks (standard), or at once, as soon as you let go of the stick.
+- **Hold Triangle**: the character page, or nothing.
+- **Other character**: hold L or R (standard), L / R while the character page is open, both, or off.
+
+- The arrows on the screen go away while you use the stick and come back when you touch the screen (this can be changed too).
+- **Hold START + SELECT for one second** to save and close, or pause menu, **SAVE & QUIT**.
+- **After the Vita has slept**, a stick is only believed once it has been seen at rest. One that pushes by itself is ignored.
+- The world is saved by itself every 20 seconds, and when you leave it. If you close it from the home screen, at most the last 20 seconds are lost.
+- After a minute without a touch or a button the game goes to its pause menu. Controls, Options, **Pause when idle**: after 1 minute, after 5 minutes, or never.
+- Too quiet or too loud? Pause menu, **Controls**, Options, **Sound**: Normal, Loud (standard) or Louder.
+
+## Your worlds
+
+Everything about worlds is in one folder: `ux0:data/blockheads/worlds` (made at the first start).
+
+- **Add a world:** put its folder, or a zip of it, in `worlds`. It is added at the next start and then moved to `worlds/added`.
+  A world you already have comes in as a second one; nothing is ever written over.
+- **Your own worlds:** `worlds/copies` has a copy of each under its real name, kept up to date while you are in the main menu.
+  Copy a folder from there to your PC as a backup, or give it to a friend: he puts it in his `worlds` folder.
+
+- **Backups:** in the main menu every world has a **BACKUP** button. *Make a backup now* keeps a copy with the date and time in
+  `ux0:data/blockheads/backups`. *Put back* brings one in as a world of its own ("MY WORLD 2"), so the world you have is never written over.
+  *Remove* asks once more before it deletes. When the memory card is nearly full, no backup is made and it says so.
+
+## While you are away
+
+As in the phone game: Blockheads that sleep, get better or have work to do go on with it while the game is closed, for up to 24 hours. When you come back
+a message says what they did. It also counts when the Vita sleeps, or shows its home screen, with the game open.
+Somebody who only meditates does not count, as on the phone.
+
+## Picture and speed
+
+Pause menu, **Controls**, Options, **Picture**:
+
+- **Auto** (standard): as sharp as the screen can show. In a world that is too much for the graphics chip it gets a little less sharp, and sharp again when there is room.
+- **Sharpest**, **Faster**, **Fastest**: always 960x544, 720x408 or 640x368. It changes at once, so you can compare.
+
+## Settings
+
+`ux0:data/blockheads/settings.txt` (made at the first start; it explains itself): pictures a second, power, log detail.
+
+`ux0:data/blockheads/controls.txt` is your layout of the buttons. Delete it to start over.
+
+## Something goes wrong?
+
+[Open an issue](https://github.com/Thousandsum4452/blockheads-vita/issues/new/choose). **It works much better with the log and a screenshot:** they show what went wrong, without them it is mostly guessing.
+
+- **The log:** `ux0:data/blockheads/log.txt` is this run, `log.old.txt` the run before. Copy them right after it happens, because every start begins a new one.
+- **A screenshot:** hold the PS button and press START. You find the picture in the Photos app. A photo or a short video made with your phone is fine too.
+- **What you did just before**, and how big your world is.
+
+Never attach the APK or other files of the game.
+
+## Uninstall or start over
+
+- **Remove everything:** delete the app's bubble, then the folder `ux0:data/blockheads`. **Your worlds are in that folder** (`app`).
+- **Update to a newer build:** just install the new .vpk over it; worlds and settings stay.
+- **Prepare again:** delete the folders `lib` and `shaders` in `ux0:data/blockheads`.
+
+## Questions
+
+- **Can I play online?** No. This is single player only, and it never goes on the internet.
+- **Can I buy or get free time crystals?** The shop in the game can't sell anything here, because the Android store for it is gone. This app doesn't give them away either, because the maker of the game still sells them on iPhone. Creative mode gives you every item in your own world.
+- **Can I use a world from my phone?** If you have its files: put the folder of the world, or a zip of it, in `ux0:data/blockheads/worlds`.
+- **Does it need internet?** No.
+
+## Thank you
+
+This only exists because of the work of many others.
+
+- **David Frampton (Majic Jungle Software)** made The Blockheads, and **Noodlecake Studios** brought it to Android. Thank you for a wonderful game! It is still in the [App Store](https://apps.apple.com/app/the-blockheads/id519596406) for iPhone and iPad.
+- **[Harkavya](https://github.com/Harkavya/reviveheads)** got the same Android version running on new phones with *reviveheads*, and wrote down how. That showed which fixes the game needs at the start, and saved a lot of searching.
+- **[Rinnegatamante](https://github.com/Rinnegatamante)** makes vitaGL and vitaShaRK, which draw every picture here, and ShaRKBR33D.
+- **[bythos14](https://github.com/bythos14)** makes kubridge and SceShaccCgExt. Without kubridge the game's code couldn't run at all.
+- **[TheFloW](https://github.com/TheOfficialFloW)** makes VitaShell, and showed with his ports that Android games can run on a Vita.
+- **yifanlu** and the taiHEN developers, **the VitaSDK team**, **Eric Biggers** (libdeflate), and the people behind **FFmpeg, FreeType, libpng and zlib**.
+- Everybody who tests and sends a log.
+
+The full list with licences is in [THIRD-PARTY.md](THIRD-PARTY.md). These people didn't make or check Blockheads Vita. Please don't take problems with it to them.
+
+Blockheads Vita is made by **Thousandsum4452**, with a lot of help from AI.
+
+## For developers
+
+`make VITASDK=/path/to/vitasdk`, after building two libraries once. [docs/DEVELOPING.md](docs/DEVELOPING.md) has the steps, how it works, and the test setup that runs the game on a PC.
+
+## Licence
+
+Our own code is under the [MIT licence](LICENSE). The finished app as a whole is under the GNU GPL 3, because one of the libraries in it is: see [THIRD-PARTY.md](THIRD-PARTY.md).
+
+**This is an unofficial, free fan project.** The Blockheads belongs to Majic Jungle Software and Noodlecake Studios. They didn't make, approve or support this project. PS Vita is a trademark of Sony Interactive Entertainment. No code, pictures, sounds or other files of the game are in this project.

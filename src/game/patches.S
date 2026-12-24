@@ -1,0 +1,33 @@
+    .syntax unified
+    .arm
+    .text
+@ CoreFoundation's CF_IS_OBJC (0x107bb0) reads the type of an object without checking for NULL. Replaces
+@ "ldr r0, [r0]; lsr r0, r0, #8". For NULL it answers "an Objective-C object": the caller then sends it a
+@ message, and a message to nil does nothing.
+    .global patch_cf_is_objc
+    .type patch_cf_is_objc, %function
+patch_cf_is_objc:
+    cmp     r0, #4                          @ r0 = object + 4
+    beq     1f
+    ldr     r0, [r0]
+    lsr     r0, r0, #8
+    push    {r1, r2}
+    ldr     r1, =g_patch_is_objc_next
+    ldr     r1, [r1]
+    str     r1, [sp, #4]
+    pop     {r1, pc}
+1:  mov     r0, #1
+    add     sp, sp, #0x30
+    pop     {r4, pc}
+    .ltorg
+@ In the game's loader of pictures (libApplication 0x9a815c): a loop over all pixels, 60 instructions each, that joins a picture with its
+@ transparency. Everything it works with is in the frame of the function (r11). patch_join_pixels() does it, and we go on behind the loop.
+    .global patch_join
+    .type patch_join, %function
+patch_join:
+    mov     r0, r11
+    bl      patch_join_pixels
+    ldr     r12, =g_patch_join_next
+    ldr     pc, [r12]
+    .ltorg
+    .section .note.GNU-stack,"",%progbits

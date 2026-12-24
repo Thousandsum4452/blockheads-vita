@@ -1,0 +1,294 @@
+// Bench only: turns the open world into a late-game one, to measure speed and memory with. Everything is placed with the
+// game's own functions, so the result is a normal save. BH_HEAVY=PICTURE starts it; one step per picture, on the game's thread.
+#include "../src/core/log.h"
+#include "../src/game/patches.h"
+#include "../src/loader/so_loader.h"
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { int x, y; } Pos;
+static void *(*g_send)(void *, void *, ...);
+static void (*g_send_pos)(Pos *, void *, void *);
+static void *(*g_sel)(const char *), *(*g_class)(const char *), *(*g_tile)(int, int, void *, void *);
+#define SEL(s) ({ static void *x_; x_ ? x_ : (x_ = g_sel(s)); })
+#define SEND(o, s, ...) g_send((o), SEL(s), ##__VA_ARGS__)
+static int iv(const char *n) { char s[160]; snprintf(s, sizeof s, "OBJC_IVAR_$_%s", n); const int *p = so_symbol_any(s); if (!p) { LOGE("heavy", "no field %s", n); exit(1); } return *p; }
+static void *field(void *o, const char *n) { return *(void **)((char *)o + iv(n)); }
+
+static void *g_world, *g_dyn;
+static Pos g_home;
+static int g_wide;                               // tiles around the world
+#define FLOORS 12
+#define HIGH 4
+#define X0 (g_home.x + 5)
+#define W 62
+#define Y0 (g_home.y - 1 - 5 * HIGH)              // five floors under the ground, the rest above it
+
+static int wrapx(int x) { return ((x % g_wide) + g_wide) % g_wide; }
+static uint32_t rnd(void) { static uint32_t s = 20261223; s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+static void *tile(int x, int y) { return y < 1 || y > 1010 ? NULL : g_tile(wrapx(x), y, field(g_world, "World.macroTiles"), g_world); }
+static void clear(int x, int y) { if (tile(x, y)) SEND(g_world, "removeTileAtWorldX:worldY:createContentsFreeblockCount:createForegroundContentsFreeblockCount:removeBlockhead:", wrapx(x), y, 0, 0, NULL); }
+static void fill(int x, int y, int type) { void *t = tile(x, y); if (t) SEND(g_world, "fillTile:atPos:withType:", t, ((Pos){ wrapx(x), y }), type); }
+static void *item(int type, int a, int b) { return SEND(SEND(g_class("InventoryItem"), "alloc"), "initWithType:dataA:dataB:subItems:dynamicObjectSaveDict:", type, a, b, NULL, NULL); }
+static int count(void *a) { return a ? (int)(intptr_t)SEND(a, "count") : 0; }
+static int g_placed[8];
+
+static void *place(int type, int x, int y) {
+    if (!tile(x, y)) return NULL;
+    void *o = SEND(g_world, "placeInteractionObjectWithItem:atPos:saveDict:placedByClient:placedByBlockhead:placedByClientName:", item(type, 0, 0), ((Pos){ wrapx(x), y }), NULL, NULL, NULL, NULL);
+    if (o) g_placed[0]++;
+    return o;
+}
+static void bench(int type, int x, int y) { if (tile(x, y)) { SEND(g_world, "placeWorkbenchOfType:atPos:saveDict:placedByClient:placedByBlockhead:placedByClientName:", type, ((Pos){ wrapx(x), y }), NULL, NULL, NULL, NULL); g_placed[1]++; } }
+static void fill_chest(void *chest, int seed) {  // full stacks and half ones, as in an old base
+    static const int stuff[] = { 1024, 1048, 1049, 1027, 1029, 1035, 1037, 1053, 1063, 1026, 1042, 1066, 1067, 1068, 1069, 1070, 1045, 31, 32, 36, 51, 14, 35, 38, 65, 72, 92, 44, 55, 83, 120, 121, 184, 186, 178, 21, 22, 60, 77, 62, 71, 310, 316 };
+    void *slots = SEND(chest, "inventoryItems");
+    int n = count(slots);
+    for (int i = 0; i < n; i++) {
+        void *slot = SEND(slots, "objectAtIndex:", i);
+        int t = stuff[(size_t)(seed * 7 + i * 3) % (sizeof stuff / sizeof stuff[0])];
+        int full = i % 3 == 0 ? 99 : 20 + (int)(rnd() % 60);
+        for (int k = count(slot); k < full; k++) SEND(slot, "addObject:", item(t, 0, 0));
+        g_placed[2] += full;
+    }
+    SEND(chest, "contentsDidChange");
+}
+#define ADD(what, x, y, type) do { if (tile(x, y)) { SEND(g_dyn, what "AtPos:ofType:saveDict:placedByClient:", ((Pos){ wrapx(x), y }), type, NULL, NULL); g_placed[3]++; } } while (0)
+
+static void load_around(int x, int y) { SEND(g_world, "fullyLoadIfNeededAroundPos:clientLightBlockIndex:forBlockhead:", ((Pos){ wrapx(x), y }), -1, NULL); }
+
+static bool step(int n) {                        // false: finished
+    if (n < 12) { load_around(X0 + (n % 6) * 16, Y0 + (n / 6) * 32 + 8); return true; }
+    n -= 12;
+    if (n < FLOORS * HIGH + 1) {                 // empty space, floors of all kinds of blocks, outer walls
+        static const int kind[] = { 1, 2, 3, 8, 1, 3, 7, 8 };         // NPCType: dodo, drop bear, donkey, yak, (4 clown fish, 5 shark, 6 cave troll,) scorpion
+        int y = Y0 + n, f = n / HIGH;
+        for (int x = 0; x < W; x++) {
+            clear(X0 + x, y);
+            if (n % HIGH == 0) { if (x % 16 != 15) fill(X0 + x, y, kind[f % 13]); }
+            else if (x == 0 || x == W - 1) fill(X0 + x, y, kind[(f + 3) % 13]);
+        }
+        return true;
+    }
+    n -= FLOORS * HIGH + 1;
+    if (n < FLOORS) {
+        int y = Y0 + n * HIGH + 1;
+        for (int i = 0; i < W - 1; i++) {
+            int x = X0 + i;
+            if (i % 16 == 15) { for (int k = -1; k < HIGH - 1; k++) { ADD("addLadder", x, y + k, 53); uint8_t *t = tile(x, y + k); if (t) t[11] = 0x42; } continue; }
+            if (i % 4 == 2) { if (tile(x, y + 2)) { SEND(g_dyn, "addTorchAtPos:ofType:dataA:dataB:saveDict:placedByClient:", ((Pos){ wrapx(x), y + 2 }), i % 8 == 2 ? 17 : 47, 0, 0, NULL, NULL); g_placed[4]++; } }
+            switch ((i + n) % 9) {
+            case 0: { void *c = place(n % 4 == 3 ? 1072 : n % 4 == 2 ? 1065 : 1043, x, y); if (c) fill_chest(c, n * 64 + i); break; }
+            case 3: place(n % 2 ? 161 : 207, x, y); break;
+            case 1: case 6: { static const int b[] = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 30, 31 }; bench(b[(n * 7 + i / 9) % 27], x, y); break; }
+            case 4: for (int k = 0; k < HIGH - 1; k++) ADD("addColumn", x, y + k, 222 + (n * 3 + i) % 7); break;
+            case 5: place(n % 3 == 0 ? 207 : n % 3 == 1 ? 63 : 163, x, y); break;
+            case 7: ADD("addDoor", x, y, 52); break;
+            default: break;
+            }
+        }
+        return true;
+    }
+    n -= FLOORS;
+    if (n < 24) {                                // wires over two floors, sun panels on the roof
+        for (int i = 0; i < 3; i++) { int x = X0 + (n * 3 + i) % (W - 1); ADD("addWire", x, Y0 + 3 * HIGH + 3, 178); ADD("addWire", x, Y0 + 7 * HIGH + 3, 178); }
+        if (n % 2 == 0) bench(20, X0 + 1 + n * 2, Y0 + FLOORS * HIGH + 1);
+        return true;
+    }
+    n -= 24;
+    if (n < 60) {                                // animals on the roof, in the rooms and on the land
+        static const int kind[] = { 1030, 1049, 1045, 1026, 1024, 1038, 1054, 1063, 1068, 1070, 1103, 1028, 1036 };         // item numbers (mined kinds)
+        int f = (int)(rnd() % (FLOORS + 1));
+        Pos p = { wrapx(X0 + 2 + (int)(rnd() % (W - 4))), Y0 + f * HIGH + 1 };
+        if (tile(p.x, p.y)) { SEND(g_dyn, "loadNPCAtPosition:type:saveDict:isAdult:wasPlaced:placedByClient:", p, kind[n % 8], NULL, 1, 1, NULL); g_placed[5]++; }
+        return true;
+    }
+    n -= 60;
+    if (n == 0) { SEND(SEND(g_dyn, "activeBlockhead"), "teleportToPos:", ((Pos){ wrapx(X0 + 28), Y0 + 6 * HIGH + 1 })); return true; }
+    if (n < 5) {                                 // three more Blockheads, looking like the first
+        static const char *const names[] = { "MARA", "OTTO", "PIP" };
+        if (n > 1 && count(SEND(g_dyn, "blockheads")) < 5) {
+            struct { uint32_t w[31]; } craft = { { 0 } };                    // CraftableItem
+            struct { uint32_t w[5]; } skin;                                   // BlockheadSkinOptions
+            memcpy(&skin, (char *)SEND(g_dyn, "activeBlockhead") + iv("Blockhead.skinOptions"), sizeof skin);
+            void *name = ((void *(*)(void *, const char *, uint32_t))so_symbol_any("CFStringCreateWithCString"))(NULL, names[n - 2], 0x08000100);
+            void *how = SEND(SEND(g_class("BlockheadCraftableItemObject"), "alloc"), "initWithCraftableItem:name:skinOptions:", craft, name, skin);
+            SEND(g_dyn, "loadNewBlockheadAtPos:craftableItemObject:uniqueID:", ((Pos){ wrapx(X0 + 8 + n * 9), Y0 + (3 + n) * HIGH + 1 }), how, 900000001ull + (unsigned)n);
+            g_placed[6]++;
+        }
+        return true;
+    }
+    n -= 5;
+    if (n < 40) {                                // things lying about
+        for (int i = 0; i < 4; i++) { Pos p = { wrapx(X0 + 2 + (int)(rnd() % (W - 4))), Y0 + (int)(rnd() % FLOORS) * HIGH + 2 };
+            if (tile(p.x, p.y)) { SEND(g_dyn, "createFreeBlockAtPosition:ofType:dataA:dataB:subItems:dynamicObjectSaveDict:hovers:playSound:priorityBlockhead:", p, 1024 + (int)(rnd() % 6), 0, 0, NULL, NULL, 0, 0, NULL); g_placed[7]++; } }
+        return true;
+    }
+    n -= 40;
+    int far = getenv("BH_HEAVY_FAR") ? atoi(getenv("BH_HEAVY_FAR")) : 60;                      // the land the player has walked: 32 tiles a step, both ways, all heights he saw
+    if (n < far * 2) { int d = (n / 2 + 1) * 32 * (n % 2 ? -1 : 1); for (int k = -4; k <= 1; k++) load_around(g_home.x + d, g_home.y + k * 32); return true; }
+    return false;
+}
+
+void heavy_tick(unsigned long picture, void *controller) {
+    static int n = -1;
+    static bool done;
+    if (done || !getenv("BH_HEAVY") || picture < (unsigned long)atol(getenv("BH_HEAVY")) || !controller) return;
+    if (n < 0) {
+        g_send = (void *(*)(void *, void *, ...))so_symbol_any("objc_msgSend");
+        g_send_pos = (void (*)(Pos *, void *, void *))so_symbol_any("objc_msgSend_stret");
+        g_sel = (void *(*)(const char *))so_symbol_any("sel_registerName");
+        g_class = (void *(*)(const char *))so_symbol_any("objc_getClass");
+        g_tile = (void *(*)(int, int, void *, void *))so_symbol_any("_Z19tileAtWorldPositioniiP9MacroTileP5World");
+        g_world = field(field(controller, "EvolutionViewController.gameView"), "GameView.world");
+        if (!g_world) return;
+        g_dyn = SEND(g_world, "dynamicWorld");
+        g_wide = *(int *)((char *)g_world + iv("World.worldWidthMacro")) * 32;
+        g_send_pos(&g_home, g_world, SEL("activeBlockheadPos"));
+        LOGI("heavy", "building at %d,%d in a world %d wide", g_home.x, g_home.y, g_wide);
+        n = 0;
+    }
+    if (picture % 2) return;
+    if (n == 61 || n == 100 || n == 160 || n == 200) {                       // which floors stand
+        char line[200]; int at = 0;
+        for (int f = 0; f <= FLOORS; f++) { unsigned char *t = tile(X0 + 5, Y0 + f * HIGH); at += snprintf(line + at, sizeof line - (size_t)at, " %d", t ? t[0] : -1); }
+        LOGI("heavy", "step %d, floors:%s", n, line);
+    }
+    if (!step(n++)) { done = true; LOGI("heavy", "done: %d objects, %d benches, %d things in chests, %d parts, %d lights, %d animals, %d Blockheads, %d loose", g_placed[0], g_placed[1], g_placed[2], g_placed[3], g_placed[4], g_placed[5], g_placed[6], g_placed[7]); }
+    else if (n % 20 == 0) LOGI("heavy", "step %d", n);
+}
+
+// BH_TOUR="PICTURE:ZOOM[:FIRST]": from that picture on every window of the game is opened, one after the other, STRIDE pictures each, with the camera
+// that far away (1: as delivered). Prints what can be pressed in it and how much of that is on the screen. BH_TOUR_ONLY=N: only that one.
+#include "../src/game/spots.h"
+#define STRIDE (getenv("BH_TOUR_PAD") ? 120 : 60)                // BH_TOUR_PAD=1: buttons do the rest (tests/tour_pad.sh): what is still open at 70, does he walk at 110
+typedef struct { const char *name; int how, type; } Stop;
+enum { OBJECT, BENCH, CHOICE, BENCH_CHOICE, UI };
+static const Stop g_stops[] = {
+    { "chest", OBJECT, 1043 }, { "safe", OBJECT, 1065 }, { "golden chest", OBJECT, 1072 }, { "portal chest", OBJECT, 1074 }, { "feeder chest", OBJECT, 1104 }, { "shelf", OBJECT, 161 }, { "cabinet", OBJECT, 207 },
+    { "sign", OBJECT, 163 }, { "ownership sign", OBJECT, 301 }, { "trade portal", OBJECT, 210 }, { "shop", OBJECT, 168 }, { "mirror", OBJECT, 331 }, { "station", OBJECT, 200 },
+    { "metalwork", BENCH, 14 }, { "workbench", BENCH, 2 }, { "furnace", BENCH, 5 }, { "easel", BENCH, 24 }, { "compost", BENCH, 25 }, { "generator", BENCH, 20 }, { "battery", BENCH, 21 },
+    { "chest: choice", CHOICE, 1043 }, { "bed: choice", CHOICE, 63 }, { "shop: choice", CHOICE, 168 }, { "bench: choice", BENCH_CHOICE, 2 }, { "press: choice", BENCH_CHOICE, 9 }, { "stove: choice", BENCH_CHOICE, 12 },
+    { "his page", UI, 0 }, { "sleep", UI, 1 }, { "regenerate", UI, 2 }, { "inventory full", UI, 3 }, { "jet pack", UI, 4 }, { "pause", UI, 6 }, { "crystals", UI, 7 }, { "double time", UI, 8 }, { "pet", UI, 9 }, { "portal", BENCH, 1 },
+    { "food", UI, 10 }, { "clothes", UI, 11 }, { "jet pack to wear", UI, 12 }, { "fishing rod", UI, 13 }, { "fuel", UI, 14 }, { "crafting", UI, 15 }, { "trade mission", UI, 16 }, { "animal: choice", UI, 17 }, { "ride: stop", UI, 18 },
+    { "paint mixer", UI, 19 }, { "sell", UI, 20 }, { "buy", UI, 21 }, { "camera", UI, 5 } };
+#define NSTOPS (int)(sizeof g_stops / sizeof g_stops[0])
+static Pos free_place(Pos me, int k) { int d = 2 + k / 2; return (Pos){ me.x + (k & 1 ? -d : d), me.y }; }
+void tour_tick(unsigned long picture, void *controller) {
+    static Pos put;
+    const char *e = getenv("BH_TOUR");
+    if (!e || !controller) return;
+    unsigned long from = strtoul(e, NULL, 10);
+    const char *first = strchr(e, ':');
+    first = first ? strchr(first + 1, ':') : NULL;                                          // "PICTURE:ZOOM:FIRST"
+    if (picture < from) return;
+    int n = (int)(picture - from) / STRIDE + (first ? atoi(first + 1) : 0), at = (int)(picture - from) % STRIDE;
+    if (getenv("BH_TOUR_ONLY")) { if (picture - from >= STRIDE - 5) return; n = atoi(getenv("BH_TOUR_ONLY")); }         // and it stays open
+    if (n >= NSTOPS) return;
+    g_send = (void *(*)(void *, void *, ...))so_symbol_any("objc_msgSend");
+    g_send_pos = (void (*)(Pos *, void *, void *))so_symbol_any("objc_msgSend_stret");
+    g_sel = (void *(*)(const char *))so_symbol_any("sel_registerName");
+    g_class = (void *(*)(const char *))so_symbol_any("objc_getClass");
+    g_tile = (void *(*)(int, int, void *, void *))so_symbol_any("_Z19tileAtWorldPositioniiP9MacroTileP5World");
+    void *view = field(controller, "EvolutionViewController.gameView");
+    g_world = field(view, "GameView.world");
+    if (!g_world) return;
+    g_dyn = SEND(g_world, "dynamicWorld");
+    g_wide = *(int *)((char *)g_world + iv("World.worldWidthMacro")) * 32;
+    void *ui = SEND(g_world, "uiManager"), *head = SEND(g_dyn, "activeBlockhead");
+    Pos me;
+    g_send_pos(&me, g_world, SEL("activeBlockheadPos"));
+    if (picture == from) {
+        double z = strchr(e, ':') ? atof(strchr(e, ':') + 1) : 1;
+        *(double *)(void *)((char *)view + iv("GameView.pinchScale")) = z;
+        SEND(view, "pinchScaleChanged");
+        SEND(g_world, "setFollowingBlockhead:", 1);
+        for (int d = -14; d <= 14; d++) {        // a room for it
+            for (int y = 0; y < 3; y++) { const Pos p = { wrapx(me.x + d), me.y + y }; if (d) { SEND(g_dyn, "removeInteractionObjectAtPos:removeBlockhead:", p, NULL); SEND(g_dyn, "removeWorkbenchAtPos:removeBlockhead:", p, NULL); clear(p.x, p.y); } }
+            fill(me.x + d, me.y - 1, 1030);
+        }
+    }
+    const Stop *s = &g_stops[n];
+    if (at == 10) {
+        void *o = NULL;
+        put = (Pos){ 0, 0 };
+        for (int k = 0; s->how != UI && !o && k < 40; k++) {
+            put = free_place(me, k);
+            unsigned char *here = tile(put.x, put.y), *over = tile(put.x, put.y + 1), *under = tile(put.x, put.y - 1);
+            if (!here || !over || !under || here[0] != 2 || over[0] != 2 || here[3] || over[3] || under[0] == 2) { if (n == 0) printf("  %d,%d: here %d %d over %d %d under %d\n", put.x, put.y, here ? here[0] : -1, here ? here[3] : -1, over ? over[0] : -1, over ? over[3] : -1, under ? under[0] : -1); continue; }
+            if (s->how == BENCH || s->how == BENCH_CHOICE) { bench(s->type, put.x, put.y); o = SEND(g_dyn, "workbenchAtPos:", ((Pos){ wrapx(put.x), put.y })); }
+            else o = place(s->type, put.x, put.y);
+        }
+        if (s->how != UI && !o) { printf("TOUR %d %s: could not be placed, he is at %d,%d\n", n, s->name, me.x, me.y); return; }
+        switch (s->how) {
+        case OBJECT: SEND(ui, "showUIForActiveBlockheadReachingInteractionObject:", o); break;
+        case BENCH: SEND(ui, "showUIForTappedWorkbench:", o); break;
+        case CHOICE: SEND(ui, "interactionObjectTapped:hasCancel:", o, 0); break;
+        case BENCH_CHOICE: SEND(ui, "workbenchTapped:hasCancel:", o, 0); break;
+        case UI: switch (s->type) {
+            case 0: { void *w = field(ui, "UIManager.worldUI"), *b = field(w, "WorldUI.blockheadButtons"); void *first = count(b) ? SEND(b, "objectAtIndex:", 0) : NULL; if (first) SEND(w, "blockheadButton:", first); break; }
+            case 1: SEND(ui, "displaySleepUIForBlockhead:", head); break;
+            case 2: SEND(ui, "displayRegenerateUIForBlockhead:", head); break;
+            case 3: SEND(ui, "displayInventoryFullPopUpForPos:", me); break;
+            case 4: SEND(ui, "showJetPackUIForActiveBlockhead"); break;
+            case 5: SEND(ui, "showCameraUI"); break;
+            case 6: SEND(ui, "displayPauseUIIfAble"); break;
+            case 7: SEND(ui, "showTimeCrystalUITapped"); break;
+            case 8: SEND(ui, "showPurchaseDoubleTimeDialog"); break;
+            case 9: case 17: printf("TOUR animal: %d, number %llu\n", (int)(intptr_t)SEND(g_dyn, "loadNPCAtPosition:type:saveDict:isAdult:wasPlaced:placedByClient:", ((Pos){ wrapx(me.x + 2), me.y }), getenv("BH_TOUR_PET") ? atoi(getenv("BH_TOUR_PET")) : 1, NULL, 1, 1, NULL) & 255, *(unsigned long long *)((char *)g_dyn + iv("DynamicWorld.dynamicObjectIDCount"))); break;       // (it exists from the next picture on)
+            case 10: { void *w = field(ui, "UIManager.hungerUI"); SEND(w, "setDisplayed:", 1); SEND(w, "setBlockhead:", head); break; }
+            case 11: case 12: case 13: { void *w = field(ui, "UIManager.wearUI"); SEND(w, "setDisplayed:", 1); SEND(w, "setBlockhead:type:", head, s->type == 11 ? 0 : s->type == 12 ? 1 : 4); break; }
+            case 14: SEND(ui, "setFuelUIShouldBeDisplayed:forBlockhead:fuelObject:", 1, head, NULL); break;
+            case 15: SEND(ui, "displayCraftProgressUIForTradeMissionForBlockhead:", head); break;
+            case 16: { o = place(210, put.x = wrapx(me.x + 2), put.y = me.y); void *w = field(ui, "UIManager.tradeMissionUI"); SEND(w, "setTradePortal:blockhead:", o, head); SEND(w, "setDisplayed:", 1); break; }
+            case 18: SEND(ui, "displayDismountUI"); break;
+            case 19: SEND(field(ui, "UIManager.paintMixUI"), "setDisplayed:", 1); break;
+            case 20: case 21: { o = place(168, put.x = wrapx(me.x + 2), put.y = me.y); void *w = field(ui, s->type == 20 ? "UIManager.tradingPostSellUI" : "UIManager.tradingPostBuyUI"); SEND(w, "setTradingPost:", o); SEND(w, "setDisplayed:", 1); break; }
+            }
+        }
+    }
+    if (at == 10 && s->how == UI && (s->type == 9 || s->type == 17)) {
+        void *pet = NULL;
+        uint64_t last = *(uint64_t *)((char *)g_dyn + iv("DynamicWorld.dynamicObjectIDCount"));
+        for (int k = -2; k < 40 && !pet; k++) pet = SEND(g_dyn, "npcWithID:", last - (uint64_t)(int64_t)k);
+        if (!pet) printf("TOUR %d %s: no animal\n", n, s->name);
+        else if (s->type == 9) SEND(ui, "showPetUIForPet:", pet); else SEND(ui, "inspectNPCTapped:", pet);
+    }
+    static Pos home;
+    if (picture == from) g_send_pos(&home, g_world, SEL("activeBlockheadPos"));
+    if (getenv("BH_TOUR_PAD") && at == STRIDE - 2) SEND(SEND(g_dyn, "activeBlockhead"), "teleportToPos:", home);              // the next window again from there
+    if (getenv("BH_TOUR_PAD") && (at == 30 || at == 70 || at == 112)) {
+        static Pos then;
+        Pos now;
+        g_send_pos(&now, g_world, SEL("activeBlockheadPos"));
+        char shown[300] = "";
+        void *all = field(ui, "UIManager.uiViews");
+        for (int i = 0, q = count(all); i < q; i++) { void *v = SEND(all, "objectAtIndex:", i); if (*((char *)v + iv("GameUIView.displayed"))) { strncat(shown, " ", 2); strncat(shown, ((const char *(*)(void *))so_symbol_any("object_getClassName"))(v), 40); } }
+        if ((int)(intptr_t)SEND(ui, "gameBlockingUIDisplayed") & 255) strcat(shown, " a whole screen");
+        bool follows = *((char *)g_world + iv("World.followingBlockhead"));
+        if (at == 30) then = now, printf("PAD %d %s: open:%s\n", n, s->name, shown);
+        if (at == 70) printf("PAD %d %s: after Circle:%s%s\n", n, s->name, *shown ? shown : " nothing", *shown ? "   <-- STILL OPEN" : "");
+        if (at == 112) printf("PAD %d %s: walked %d,%d, the view follows: %d%s%s\n", n, s->name, now.x - then.x, now.y - then.y, follows, !follows ? "   <-- NOT" : "", shown);
+    }
+    if (at == STRIDE - 10) {
+        int c;
+        const Spot *p = spots(&c);
+        char shown[300] = "";
+        void *all = field(ui, "UIManager.uiViews");
+        for (int i = 0, q = (int)(intptr_t)SEND(all, "count"); i < q; i++) { void *v = SEND(all, "objectAtIndex:", i); if (*((char *)v + iv("GameUIView.displayed"))) { strncat(shown, " ", 2); strncat(shown, ((const char *(*)(void *))so_symbol_any("object_getClassName"))(v), 40); } }
+        int can = 0, cut = 0; float least = 1;
+        for (int i = 0; i < c; i++) if (!p[i].world) { can += p[i].enabled; if (p[i].shown < 0.95f) cut++; if (p[i].shown < least) least = p[i].shown; }
+        printf("TOUR %d %s (picture %lu):%s; %d to press, %d not whole (least %.2f)\n", n, s->name, picture, shown, can, cut, (double)least);
+    }
+    if (at == STRIDE - 5) {
+        SEND(ui, "hideAnyHideableUI");
+        void *all = field(ui, "UIManager.uiViews");
+        for (int i = 0, q = count(all); i < q; i++) { void *v = SEND(all, "objectAtIndex:", i); if (*((char *)v + iv("GameUIView.displayed"))) SEND(v, "setDisplayed:", 0); }
+        if (s->how == UI && s->type == 6) SEND(field(ui, "UIManager.pauseUI"), "resumeButton:", NULL);
+        if (s->how == UI && s->type == 7) SEND(ui, "timeCrystalCloseButtonTapped");
+        if (s->how == OBJECT || s->how == CHOICE || (s->how == UI && (s->type == 16 || s->type >= 20))) SEND(g_dyn, "removeInteractionObjectAtPos:removeBlockhead:", ((Pos){ wrapx(put.x), put.y }), NULL);
+        if (s->how == BENCH || s->how == BENCH_CHOICE) SEND(g_dyn, "removeWorkbenchAtPos:removeBlockhead:", ((Pos){ wrapx(put.x), put.y }), NULL);
+    }
+}

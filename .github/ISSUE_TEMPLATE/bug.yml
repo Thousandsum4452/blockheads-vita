@@ -1,0 +1,56 @@
+name: Something goes wrong
+description: A crash, a black screen, something that looks or works wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! Feedback works much better with logs and screenshots: they show what went wrong.
+        First make a backup of your world: every world has a BACKUP button in the main menu.
+        **Never attach the APK or other files of the game.**
+  - type: input
+    id: version
+    attributes:
+      label: Which build?
+      placeholder: "0.9.0"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you do just before?
+    validations:
+      required: true
+  - type: dropdown
+    id: world
+    attributes:
+      label: How big is the world?
+      options:
+        - New world or tutorial
+        - Normal
+        - Big, with a lot built
+        - It never got to a world
+    validations:
+      required: true
+  - type: dropdown
+    id: console
+    attributes:
+      label: Which console?
+      options:
+        - PS Vita 1000 (OLED)
+        - PS Vita 2000 (LCD)
+        - PS TV
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: The log
+      description: Drag `log.txt` in here, and `log.old.txt` if it is there. Both are in `ux0:data/blockheads/`.
+    validations:
+      required: true
+  - type: textarea
+    id: pictures
+    attributes:
+      label: Screenshots
+      description: Drag them in here. On the Vita, hold the PS button and press START. A photo or a short video made with your phone is fine too.

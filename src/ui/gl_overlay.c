@@ -1,0 +1,228 @@
+// Everything of ours that lies over the game's picture. The game keeps its OpenGL state in its head and does not expect anybody else to
+// draw, so the few settings used here are followed as the game makes them (g_gl_state_syms) and put back afterwards.
+#include "ui.h"
+#include "../core/log.h"
+#include "../gfx/still.h"
+#include "../loader/symbols.h"
+#include <math.h>
+#include <stddef.h>
+
+void glActiveTexture(unsigned); void glAttachShader(unsigned, unsigned); void glBindAttribLocation(unsigned, unsigned, const char *);
+void glBindBuffer(unsigned, unsigned); void glBindTexture(unsigned, unsigned); void glBlendFunc(unsigned, unsigned);
+void glBlendFuncSeparate(int, int, int, int); void glColorMask(int, int, int, int); void glCompileShader(unsigned);
+unsigned glCreateProgram(void); unsigned glCreateShader(unsigned); void glDeleteTextures(int, const unsigned *); void glDeleteBuffers(int, const unsigned *);
+void glDisable(unsigned); void glDisableVertexAttribArray(unsigned); void glDrawArrays(unsigned, int, int);
+void glEnable(unsigned); void glEnableVertexAttribArray(unsigned); void glGenTextures(int, unsigned *); int glGetUniformLocation(unsigned, const char *);
+void glLinkProgram(unsigned); void glShaderSource(unsigned, int, const char *const *, const int *); void glTexParameteri(unsigned, unsigned, int);
+void glTexImage2D(unsigned, int, int, int, int, int, unsigned, unsigned, const void *); void glTexSubImage2D(unsigned, int, int, int, int, int, unsigned, unsigned, const void *);
+void glUniform1i(int, int); void glUseProgram(unsigned); void glVertexAttribPointer(unsigned, int, unsigned, unsigned char, int, const void *); void glViewport(int, int, int, int);
+
+#define SCREEN_W 960
+#define SCREEN_H 544
+enum { TEXTURE_2D = 0x0DE1, TEXTURE0 = 0x84C0, ARRAY_BUFFER = 0x8892, ELEMENT_BUFFER = 0x8893, BLEND = 0x0BE2, DEPTH_TEST = 0x0B71, CULL_FACE = 0x0B44, SCISSOR_TEST = 0x0C11, STENCIL_TEST = 0x0B90 };
+
+static struct {
+    unsigned program, array, element, unit, tex[8];
+    int blend[4], mask[4], view[4];
+    bool on[5];                                  // in the order of g_caps
+    bool attr_on[3];
+} g_s = { .blend = { 1, 0, 1, 0 }, .mask = { 1, 1, 1, 1 }, .view = { 0, 0, 960, 544 } };
+static const unsigned g_caps[5] = { BLEND, DEPTH_TEST, CULL_FACE, SCISSOR_TEST, STENCIL_TEST };
+
+static uint16_t g_arrays_of[256];                // for each program the arrays its shader reads, as the game named them; 0: it did not say
+static void s_name_array(unsigned p, unsigned i, const char *name) { if (p < 256 && i < 16) g_arrays_of[p] |= (uint16_t)(1u << i); glBindAttribLocation(p, i, name); }
+static void s_program(unsigned p) { g_s.program = p; still_reads(p < 256 && g_arrays_of[p] ? g_arrays_of[p] : 0xffff); glUseProgram(p); }
+static void s_buffer(unsigned t, unsigned b) { if (t == ARRAY_BUFFER) g_s.array = b; else if (t == ELEMENT_BUFFER) g_s.element = b; glBindBuffer(t, b); still_bound(g_s.array, g_s.element); }
+static void s_del_buffers(int n, const unsigned *b) {
+    for (int i = 0; i < n; i++) { still_buffer_gone(b[i]); if (g_s.array == b[i]) g_s.array = 0; if (g_s.element == b[i]) g_s.element = 0; }
+    glDeleteBuffers(n, b);
+}
+static void s_active(unsigned t) { g_s.unit = t - TEXTURE0; glActiveTexture(t); }
+static void s_texture(unsigned t, unsigned x) { if (t == TEXTURE_2D && g_s.unit < 8) g_s.tex[g_s.unit] = x; glBindTexture(t, x); }
+static void s_del_textures(int n, const unsigned *x) { for (int i = 0; i < n; i++) for (int k = 0; k < 8; k++) if (g_s.tex[k] == x[i]) g_s.tex[k] = 0; glDeleteTextures(n, x); }
+static void cap(unsigned c, bool on) { for (int i = 0; i < 5; i++) if (g_caps[i] == c) g_s.on[i] = on; }
+static void s_enable(unsigned c) { cap(c, true); glEnable(c); }
+static void s_disable(unsigned c) { cap(c, false); glDisable(c); }
+static void s_blend(unsigned a, unsigned b) { g_s.blend[0] = g_s.blend[2] = (int)a; g_s.blend[1] = g_s.blend[3] = (int)b; glBlendFunc(a, b); }
+static void s_blend4(int a, int b, int c, int d) { g_s.blend[0] = a; g_s.blend[1] = b; g_s.blend[2] = c; g_s.blend[3] = d; glBlendFuncSeparate(a, b, c, d); }
+static void s_mask(int a, int b, int c, int d) { g_s.mask[0] = a; g_s.mask[1] = b; g_s.mask[2] = c; g_s.mask[3] = d; glColorMask(a, b, c, d); }
+static void s_view(int x, int y, int w, int h) { g_s.view[0] = x; g_s.view[1] = y; g_s.view[2] = w; g_s.view[3] = h; glViewport(x, y, w, h); }
+static void s_attr_on(unsigned i) { if (i < 3) g_s.attr_on[i] = true; still_array(i, true); }
+static void s_attr_off(unsigned i) { if (i < 3) g_s.attr_on[i] = false; still_array(i, false); }
+static void s_attr(unsigned i, int n, unsigned t, unsigned char norm, int stride, const void *p) {
+    still_pointer(i, n, t, norm, stride, p, g_s.array);
+}
+const SymEntry g_gl_state_syms[] = {
+    SYM_AS("glUseProgram", s_program), SYM_AS("glBindAttribLocation", s_name_array), SYM_AS("glBindBuffer", s_buffer), SYM_AS("glDeleteBuffers", s_del_buffers), SYM_AS("glActiveTexture", s_active),
+    SYM_AS("glBindTexture", s_texture), SYM_AS("glDeleteTextures", s_del_textures), SYM_AS("glEnable", s_enable), SYM_AS("glDisable", s_disable),
+    SYM_AS("glBlendFunc", s_blend), SYM_AS("glBlendFuncSeparate", s_blend4), SYM_AS("glColorMask", s_mask), SYM_AS("glViewport", s_view),
+    SYM_AS("glEnableVertexAttribArray", s_attr_on), SYM_AS("glDisableVertexAttribArray", s_attr_off), SYM_AS("glVertexAttribPointer", s_attr),
+    SYM_AS("glDrawArrays", still_draw_arrays), SYM_AS("glDrawElements", still_draw_elements), SYM_END
+};
+
+const int *overlay_view(void) { return g_s.view; }
+void overlay_view_is(int x, int y, int w, int h) { g_s.view[0] = x; g_s.view[1] = y; g_s.view[2] = w; g_s.view[3] = h; }       // for the bench, which has a glViewport of its own
+void overlay_game_ui(bool on) {
+    for (unsigned i = 0; i < 2; i++) if (on) s_attr_on(i); else s_attr_off(i);
+    if (on) { s_enable(BLEND); s_blend(1, 0x0303); } else s_disable(BLEND);
+}
+
+static unsigned g_prog;
+static bool program(void) {
+    static bool tried;
+    if (tried) return g_prog != 0;
+    tried = true;
+    static const char *const vs = "attribute vec2 pos;\nattribute vec2 uv;\nattribute vec4 tint;\nvarying vec2 at;\nvarying vec4 color;\nvoid main() { at = uv; color = tint; gl_Position = vec4(pos, 0.0, 1.0); }\n";
+    static const char *const fs = "precision mediump float;\nvarying vec2 at;\nvarying vec4 color;\nuniform sampler2D pic;\nvoid main() { gl_FragColor = texture2D(pic, at) * color; }\n";
+    unsigned v = glCreateShader(0x8B31), f = glCreateShader(0x8B30);
+    glShaderSource(v, 1, &vs, NULL);
+    glCompileShader(v);
+    glShaderSource(f, 1, &fs, NULL);
+    glCompileShader(f);
+    g_prog = glCreateProgram();
+    glAttachShader(g_prog, v);
+    glAttachShader(g_prog, f);
+    glBindAttribLocation(g_prog, 0, "pos");
+    glBindAttribLocation(g_prog, 1, "uv");
+    glBindAttribLocation(g_prog, 2, "tint");
+    glLinkProgram(g_prog);
+    glUseProgram(g_prog);
+    glUniform1i(glGetUniformLocation(g_prog, "pic"), 0);
+    return g_prog != 0;
+}
+
+typedef struct { float x, y, u, v, r, g, b, a; } Point;                   // x, y: -1..1; colour premultiplied
+static void begin(const Point *p) {
+    glUseProgram(g_prog);
+    glBindBuffer(ARRAY_BUFFER, 0);
+    glViewport(0, 0, SCREEN_W, SCREEN_H);
+    for (int i = 1; i < 5; i++) if (g_s.on[i]) glDisable(g_caps[i]);
+    if (!g_s.on[0]) glEnable(BLEND);
+    glBlendFunc(1, 0x0303);                      // premultiplied: ONE, ONE_MINUS_SRC_ALPHA
+    glColorMask(1, 1, 1, 1);
+    for (unsigned i = 0; i < 3; i++) glEnableVertexAttribArray(i);
+    glVertexAttribPointer(0, 2, 0x1406, 0, sizeof *p, &p->x);
+    glVertexAttribPointer(1, 2, 0x1406, 0, sizeof *p, &p->u);
+    glVertexAttribPointer(2, 4, 0x1406, 0, sizeof *p, &p->r);
+}
+static void end(void) {                          // back to how the game left it
+    for (int i = 0; i < 3; i++) if (!g_s.attr_on[i]) glDisableVertexAttribArray((unsigned)i);
+    still_forget();                              // the pointers are given again with the next draw
+    glBindBuffer(ARRAY_BUFFER, g_s.array);
+    glColorMask(g_s.mask[0], g_s.mask[1], g_s.mask[2], g_s.mask[3]);
+    glBlendFuncSeparate(g_s.blend[0], g_s.blend[1], g_s.blend[2], g_s.blend[3]);
+    if (!g_s.on[0]) glDisable(BLEND);
+    for (int i = 1; i < 5; i++) if (g_s.on[i]) glEnable(g_caps[i]);
+    glViewport(g_s.view[0], g_s.view[1], g_s.view[2], g_s.view[3]);
+    glUseProgram(g_s.program);
+    glBindTexture(TEXTURE_2D, g_s.tex[0]);
+    glActiveTexture(TEXTURE0 + g_s.unit);
+}
+static unsigned new_texture(int w, int h, const uint32_t *px, bool smooth) {
+    unsigned t = 0;
+    int f = smooth ? 0x2601 : 0x2600;            // linear, or nearest: one to one
+    glGenTextures(1, &t);
+    glBindTexture(TEXTURE_2D, t);
+    glTexParameteri(TEXTURE_2D, 0x2801, f); glTexParameteri(TEXTURE_2D, 0x2800, f);
+    glTexParameteri(TEXTURE_2D, 0x2802, 0x812F); glTexParameteri(TEXTURE_2D, 0x2803, 0x812F);   // clamp
+    glTexImage2D(TEXTURE_2D, 0, 0x1908, w, h, 0, 0x1908, 0x1401, px);
+    return t;
+}
+unsigned overlay_new_picture(const void *px, int w, int h) {
+    unsigned t;
+    glActiveTexture(TEXTURE0);
+    t = new_texture(w, h, px, true);
+    glBindTexture(TEXTURE_2D, g_s.tex[0]);
+    glActiveTexture(TEXTURE0 + g_s.unit);
+    return t;
+}
+static Point *quad(Point *p, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, const float c[4]) {     // screen pixels, y down
+    const float cx[6] = { x0, x1, x0, x1, x1, x0 }, cy[6] = { y0, y0, y1, y0, y1, y1 }, cu[6] = { u0, u1, u0, u1, u1, u0 }, cv[6] = { v0, v0, v1, v0, v1, v1 };
+    for (int i = 0; i < 6; i++) *p++ = (Point){ cx[i] / SCREEN_W * 2 - 1, 1 - cy[i] / SCREEN_H * 2, cu[i], cv[i], c[0], c[1], c[2], c[3] };
+    return p;
+}
+static void color_of(uint32_t argb, float k, float c[4]) {
+    float a = (float)(argb >> 24) / 255 * k;
+    c[0] = (float)(argb >> 16 & 255) / 255 * a; c[1] = (float)(argb >> 8 & 255) / 255 * a; c[2] = (float)(argb & 255) / 255 * a; c[3] = a;
+}
+
+// ---- pictures: the pop-ups, and the small ones with text -----------------------------------------------------------------
+static unsigned g_tex[OVERLAY_PICTURES];
+static int g_tw[OVERLAY_PICTURES], g_th[OVERLAY_PICTURES];
+void overlay_picture(int slot, const uint32_t *px, int w, int h, float x, float y, float alpha, bool changed) {
+    if (!px || !program()) return;
+    glActiveTexture(TEXTURE0);
+    if (g_tex[slot] && (g_tw[slot] != w || g_th[slot] != h)) overlay_free(slot);
+    if (!g_tex[slot]) { g_tex[slot] = new_texture(w, h, px, false); g_tw[slot] = w; g_th[slot] = h; }
+    else {
+        glBindTexture(TEXTURE_2D, g_tex[slot]);
+        if (changed) glTexSubImage2D(TEXTURE_2D, 0, 0, 0, w, h, 0x1908, 0x1401, px);
+    }
+    static Point p[OVERLAY_PICTURES][6];
+    const float c[4] = { alpha, alpha, alpha, alpha };
+    quad(p[slot], x, y, x + (float)w, y + (float)h, 0, 0, 1, 1, c);
+    begin(p[slot]);
+    glDrawArrays(4, 0, 6);
+    end();
+}
+void overlay_free(int slot) {
+    if (g_tex[slot]) { glDeleteTextures(1, &g_tex[slot]); g_tex[slot] = 0; }
+}
+
+// ---- the glow: a bright line around something with a soft light on both sides ----------------------------------------------
+#define GLOW_SIZE 64                             // the picture of it
+#define GLOW_OUT 16                              // the line is this far inside the picture
+#define GLOW_CUT 26                              // the corners are not stretched
+static unsigned glow_picture(void) {
+    static uint32_t px[GLOW_SIZE * GLOW_SIZE];
+    const float half = GLOW_SIZE / 2.0f, side = half - GLOW_OUT, round = 7;
+    for (int y = 0; y < GLOW_SIZE; y++) for (int x = 0; x < GLOW_SIZE; x++) {
+        float dx = fabsf((float)x + 0.5f - half) - (side - round), dy = fabsf((float)y + 0.5f - half) - (side - round);
+        float d = sqrtf(fmaxf(dx, 0) * fmaxf(dx, 0) + fmaxf(dy, 0) * fmaxf(dy, 0)) + fminf(fmaxf(dx, dy), 0) - round;          // from the line; outside is +
+        float line = fmaxf(0, fminf(1, 2.4f - fabsf(d))), light = d > 0 ? fmaxf(0, 1 - d / (GLOW_OUT - 1)) : fmaxf(0, 1 + d / 9);
+        float a = fmaxf(line, light * light * (d > 0 ? 0.75f : 0.45f));
+        px[y * GLOW_SIZE + x] = (uint32_t)(a * 255 + 0.5f) * 0x01010101u;
+    }
+    return new_texture(GLOW_SIZE, GLOW_SIZE, px, true);
+}
+void overlay_glow(float x, float y, float w, float h, uint32_t argb, float strength) {
+    static unsigned tex;
+    static Point p[9 * 6];
+    if (!program()) return;
+    glActiveTexture(TEXTURE0);
+    if (!tex) tex = glow_picture(); else glBindTexture(TEXTURE_2D, tex);
+    float c[4], cut = fminf(GLOW_CUT, fminf(w, h) / 2 + GLOW_OUT);
+    color_of(argb, strength, c);
+    const float xs[4] = { x - GLOW_OUT, x - GLOW_OUT + cut, x + w + GLOW_OUT - cut, x + w + GLOW_OUT }, ys[4] = { y - GLOW_OUT, y - GLOW_OUT + cut, y + h + GLOW_OUT - cut, y + h + GLOW_OUT };
+    const float t[4] = { 0, cut / GLOW_SIZE, 1 - cut / GLOW_SIZE, 1 };
+    Point *q = p;
+    for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) if (i != 1 || j != 1) q = quad(q, xs[i], ys[j], xs[i + 1], ys[j + 1], t[i], t[j], t[i + 1], t[j + 1], c);
+    begin(p);
+    glDrawArrays(4, 0, (int)(q - p));
+    end();
+}
+
+// ---- the marker: a dark frame, a coloured frame inside it, and a light tint --------------------------------------------------
+void overlay_marker(const float corner[4][2], int look) {
+    static unsigned white;
+    static const uint32_t one = 0xffffffffu, frame[3] = { 0xffffffffu, 0xffffd830u, 0xffff4040u }, tint[3] = { 0x20ffffffu, 0x30ffd828u, 0x30ff4040u };
+    static Point p[2 * 4 * 6 + 6];
+    if (!program()) return;
+    glActiveTexture(TEXTURE0);
+    if (!white) white = new_texture(1, 1, &one, false); else glBindTexture(TEXTURE_2D, white);
+    float mx = 0, my = 0;
+    for (int i = 0; i < 4; i++) { mx += corner[i][0] / 4; my += corner[i][1] / 4; }
+    int n = 0;
+    float c[4];
+#define POINT(i, k) p[n++] = (Point){ mx + (corner[(i) & 3][0] - mx) * (k), my + (corner[(i) & 3][1] - my) * (k), 0.5f, 0.5f, c[0], c[1], c[2], c[3] }
+    static const struct { float out, in; } ring[2] = { { 1.06f, 0.80f }, { 1.0f, 0.86f } };
+    for (int r = 0; r < 2; r++) {
+        color_of(r ? frame[look] : 0xc0000000u, 1, c);
+        for (int i = 0; i < 4; i++) { POINT(i, ring[r].out); POINT(i + 1, ring[r].out); POINT(i, ring[r].in); POINT(i + 1, ring[r].out); POINT(i + 1, ring[r].in); POINT(i, ring[r].in); }
+    }
+    color_of(tint[look], 1, c);
+    POINT(0, 0.8f); POINT(1, 0.8f); POINT(2, 0.8f); POINT(0, 0.8f); POINT(2, 0.8f); POINT(3, 0.8f);
+    begin(p);
+    glDrawArrays(4, 0, n);
+    end();
+}
