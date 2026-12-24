@@ -20,8 +20,35 @@ Nothing of the game is in this app: you bring your own APK of the Android versio
 2. **[VitaShell](https://github.com/TheOfficialFloW/VitaShell/releases)**, to install the app and copy files.
 3. **[kubridge](https://github.com/bythos14/kubridge/releases) 0.3 or newer:** put `kubridge.skprx` in `ur0:tai/`, add the line `ur0:tai/kubridge.skprx` under `*KERNEL` in `ur0:tai/config.txt`, then restart the Vita. Is there also a `config.txt` in `ux0:tai/`? Then add the line there.
 4. **libshacccg.suprx** in `ur0:data/`. The app [ShaRKBR33D](https://github.com/Rinnegatamante/ShaRKBR33D) puts it there for you.
-5. **Your own APK** of The Blockheads for Android, version **1.7.6**. Other versions don't work. Please don't ask for the APK here: it can't be shared.
+5. **Your own APK of The Blockheads for Android: version 1.7.6, about 100 MB, with the folder `lib/armeabi-v7a` in it.** No other version works. [Check yours first](#is-my-apk-the-right-one). Please don't ask for the APK here: it can't be shared.
 6. About 200 MB of free space on the memory card.
+
+### Is my APK the right one?
+
+| | The right APK |
+| --- | --- |
+| Version | **1.7.6** |
+| Size | **99,722,349 bytes**: Windows shows about 95 MB or 97,000 KB, other programs 100 MB |
+| Inside | a folder `lib/armeabi-v7a` with 25 files. That is the 32-bit code, the only kind a Vita can run |
+| Name of the app | `com.noodlecake.blockheads` |
+
+**How to check:** make a copy of the APK, change `.apk` at the end of the copy's name to `.zip` and open it. Go to `lib`. There has to be a folder `armeabi-v7a`, with `libApplication.so` in it.
+
+**These don't work:**
+
+- Any other version of the game.
+- An APK that was changed to run on newer phones (with only `arm64-v8a` in `lib`), or changed in another way.
+- The iPhone version (`.ipa`), or a bundle (`.xapk`, `.apkm` or `.apks`).
+
+Does the app say **"This APK has no 32-bit ARM version of the game"** or **"This is another version of the game"**? Then it is the wrong APK. Your Vita is fine: only replace `game.apk`.
+
+<details><summary>Exact checksum</summary>
+
+`certutil -hashfile game.apk SHA256` in a Command Prompt shows the one of yours. The right one:
+
+`cae0371354dfda125793ba974c1f7a55b2161ed6d9c458f962da9eb468f8ec54`
+
+</details>
 
 ## Install
 
