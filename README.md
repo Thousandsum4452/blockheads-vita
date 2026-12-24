@@ -6,7 +6,7 @@ Play **your own copy** of The Blockheads on a PS Vita. Fully offline, single pla
 
 Nothing of the game is in this app: you bring your own APK of the Android version, 1.7.6.
 
-> **This is an early version.** Make a backup of your worlds before you install a new one (every world has a BACKUP button). 0.8.0 was played on a real Vita without a crash: 50 to 60 pictures a second in a normal world, 31 to 58 in a very large one. The new parts of 0.9.0 were only checked on a PC so far.
+> **This is an early version.** Make a backup of your worlds before you install a new one (every world has a BACKUP button). 0.9.0 was played on a real Vita without a crash: 57 to 60 pictures a second in most places, about 40 where there is a lot on the screen. Very busy places in a very large world can drop to about 30.
 
 - Everything works **with buttons alone**, and everything works **with touch alone**. The bottom of the screen says what each button does.
 - The camera on the right stick, a map, and L / R for your items.

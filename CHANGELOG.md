@@ -4,7 +4,7 @@ Every version up to 0.9.0 was made in three days, 22 to 24 December 2026.
 
 ## 0.9.0
 
-The first version online. Its new parts were only checked on a PC so far.
+The first version online. Played on a real Vita without a crash; text on signs was checked there too.
 
 - Creative mode: the chest with every item has eight pages, and your own slots and baskets are open beside it.
 - What you explored is kept when you close the app from the home screen.
