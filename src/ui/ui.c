@@ -26,7 +26,8 @@ typedef struct View {
     Kind kind;
     float l, t, w, h, ox, oy;                    // frame; ox, oy: scrolled by
     bool hidden, clip, highlighted, disabled;
-    bool many;                                   // V_FIELD: a text of several lines (a sign)
+    bool many;                                   // V_FIELD: a text of several lines (a sign, or a long message)
+    bool fixed;                                  // of those: only to be read, as the long messages of the tutorial are
     int object;                                  // the game's own object behind it
     float alpha;
     uint32_t bg, color;                          // ARGB as Android writes them
@@ -126,6 +127,7 @@ static jvalue v_remove(ARGS) { ON(v, View *c = view_of(a[0].l); if (c && c->pare
 static jvalue v_move(ARGS) { ON(v, if (a[0].i >= 0 && a[0].i < v->n) attach(v, v->child[a[0].i], a[1].i)); }
 static jvalue v_frame(ARGS) { ON(v, frame_from(v, a[0].l)); }
 static jvalue v_hidden(ARGS) { ON(v, v->hidden = a[0].z); }
+static jvalue t_editable(ARGS) { ON(v, v->fixed = !a[0].z); }
 static jvalue v_alpha(ARGS) { ON(v, v->alpha = a[0].f); }
 static jvalue v_bg(ARGS) { ON(v, v->bg = (uint32_t)a[0].i); }
 static jvalue v_clip(ARGS) { ON(v, v->clip = a[0].z); }
@@ -518,7 +520,7 @@ static void press_alert(int object, int index) {                           // wi
 static struct { View *field, *seen; int alert; bool on, wanted, typed; } g_type;
 static View *text_in(View *v) {                  // the text of a sign that is on the screen
     if (v->hidden || v->alpha < 0.05f) return NULL;
-    if (v->many && v->w > 8) return v;
+    if (v->many && !v->fixed && v->w > 8) return v;
     for (int i = v->n - 1; i >= 0; i--) { View *f = text_in(v->child[i]); if (f) return f; }
     return NULL;
 }
@@ -639,7 +641,7 @@ static int find_buttons(View *v, float px, float py, UiPlace *to, int n, int mos
         if (words) strncpy(to[n].text, words, sizeof to[n].text - 1);
         n++;
     }
-    if (v->many && v->w > 8 && n < most) to[n++] = (UiPlace){ .id = v, .x = l, .y = t, .w = v->w, .h = v->h, .field = true };
+    if (v->many && !v->fixed && v->w > 8 && n < most) to[n++] = (UiPlace){ .id = v, .x = l, .y = t, .w = v->w, .h = v->h, .field = true };
     for (int i = 0; i < v->n; i++) n = find_buttons(v->child[i], l - v->ox, t - v->oy, to, n, most);
     return n;
 }
@@ -729,7 +731,7 @@ const JavaMethodDef g_java_ui[] = {
     {UI "View", "setClipsToBounds", NULL, v_clip}, {UI "ScrollView", "setContentOffset", NULL, v_scroll},
     {UI "Label", "setText", NULL, l_text}, {UI "Label", "setFont", NULL, l_font}, {UI "Label", "setTextAlignment", NULL, l_align}, {UI "Label", "setNumberOfLines", NULL, l_lines}, {UI "Label", "setTextColor", NULL, l_color},
     {UI "TextField", "setText", NULL, l_text}, {UI "TextField", "getText", NULL, l_get_text}, {UI "TextField", "setFont", NULL, l_font}, {UI "TextField", "setTextAlignment", NULL, l_align}, {UI "TextField", "setTextColor", NULL, l_color},
-    {UI "TextView", "setText", NULL, l_text}, {UI "TextView", "getText", NULL, l_get_text}, {UI "TextView", "setFont", NULL, l_font}, {UI "TextView", "setTextColor", NULL, l_color},
+    {UI "TextView", "setText", NULL, l_text}, {UI "TextView", "getText", NULL, l_get_text}, {UI "TextView", "setEditable", NULL, t_editable}, {UI "TextView", "setFont", NULL, l_font}, {UI "TextView", "setTextColor", NULL, l_color},
     {UI "Button", "setHighlighted", NULL, b_highlight}, {UI "Button", "setEnabled", NULL, b_enabled}, {UI "Button", "setBackgroundDrawable", "(Landroid/graphics/Bitmap;I)V", b_picture},
     {UI "ImageView", "setImage", "(Landroid/graphics/Bitmap;II)V", i_image}, {UI "ImageView", "removeImage", NULL, i_remove},
     {BMP, "createBitmap", "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;", bm_create}, {BMP, "copyPixelsFromBuffer", NULL, bm_copy}, {BMP, "getWidth", NULL, bm_w}, {BMP, "getHeight", NULL, bm_h},

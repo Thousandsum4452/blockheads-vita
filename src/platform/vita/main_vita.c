@@ -47,7 +47,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define APP_VERSION "0.9.0 (alpha)"
+#define APP_VERSION "0.9.1 (alpha)"
 #define SCREEN_W 960
 #define SCREEN_H 544
 

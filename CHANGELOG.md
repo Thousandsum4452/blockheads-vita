@@ -2,6 +2,10 @@
 
 Every version up to 0.9.0 was made in three days, 22 to 24 December 2026.
 
+## 0.9.1
+
+- Long messages of the tutorial no longer open the keyboard, as if they were signs. New players got stuck at "Sweet! Now you're going to need tools." Your world is fine: install this version over the old one and go on.
+
 ## 0.9.0
 
 The first version online. Played on a real Vita without a crash; text on signs was checked there too.

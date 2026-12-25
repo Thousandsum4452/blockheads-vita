@@ -132,7 +132,20 @@ static bool step(int n) {                        // false: finished
     return false;
 }
 
+// BH_TUTORIAL="PICTURE:FIRST:LAST": in a new world, shows the message of each step of the tutorial, 150 pictures each.
+static void tutorial_tick(unsigned long picture, void *controller) {
+    const char *e = getenv("BH_TUTORIAL");
+    int from, first, last;
+    if (!e || !controller || sscanf(e, "%d:%d:%d", &from, &first, &last) != 3 || (long)picture < from || (picture - (unsigned)from) % 150) return;
+    const int k = first + (int)((picture - (unsigned)from) / 150);
+    if (k > last) return;
+    g_send = (void *(*)(void *, void *, ...))so_symbol_any("objc_msgSend"); g_sel = (void *(*)(const char *))so_symbol_any("sel_registerName");
+    void *world = field(field(controller, "EvolutionViewController.gameView"), "GameView.world"), *t = world ? SEND(world, "tutorial") : NULL;
+    printf("TUTORIAL picture %lu: step %d%s\n", picture, k, t ? "" : ", no tutorial here");
+    if (t) SEND(t, "showAlertForState:", k);
+}
 void heavy_tick(unsigned long picture, void *controller) {
+    tutorial_tick(picture, controller);
     static int n = -1;
     static bool done;
     if (done || !getenv("BH_HEAVY") || picture < (unsigned long)atol(getenv("BH_HEAVY")) || !controller) return;
