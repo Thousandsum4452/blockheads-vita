@@ -1,4 +1,4 @@
-**Stuck in the tutorial at "Sweet! Now you're going to need tools."? This fixes it.** Long messages of the tutorial opened the keyboard, as if they were signs. Install this version over the old one. Your world is fine, just go on where you were.
+**Hotfix.** **Stuck in the tutorial at "Sweet! Now you're going to need tools."? This fixes it.** Long messages of the tutorial opened the keyboard, as if they were signs. Install this version over the old one. Your world is fine, just go on where you were.
 
 Everything else is the same as in 0.9.0.
 
