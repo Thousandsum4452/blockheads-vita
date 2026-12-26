@@ -272,7 +272,7 @@ This only exists because of the work of many others.
 - **[bythos14](https://github.com/bythos14)** makes kubridge and SceShaccCgExt. Without kubridge the game's code couldn't run at all.
 - **[TheFloW](https://github.com/TheOfficialFloW)** makes VitaShell, and showed with his ports that Android games can run on a Vita.
 - **yifanlu** and the taiHEN developers, **the VitaSDK team**, **Eric Biggers** (libdeflate), and the people behind **FFmpeg, FreeType, libpng and zlib**.
-- **Clammy_VI**, artist.
+- **Clammy_VI**, as the artist who's liberating this game from AI generated art.
 - Everybody who tests and sends a log.
 
 The full list with licences is in [THIRD-PARTY.md](THIRD-PARTY.md). These people didn't make or check Blockheads Vita. Please don't take problems with it to them.
