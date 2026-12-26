@@ -26,3 +26,4 @@ typedef struct { float fps, work_ms; int aim; uint32_t worst_us; unsigned count;
 GameSpeed game_speed(void);
 void *game_view_controller(void);                 // the game's EvolutionViewController, for study tools
 void game_swap_took(uint64_t us);                // the platform's swap reports how long it waited for the screen
+void game_aim(int fps);                          // 30, or anything else for up to 60; main thread

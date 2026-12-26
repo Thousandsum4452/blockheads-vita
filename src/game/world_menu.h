@@ -6,3 +6,4 @@ bool world_menu_setup(uintptr_t app);
 void world_menu_made(void *menu);                 // the menu was just made: before its first picture
 void world_menu_tick(const Scene *s);            // at every tick
 void world_menu_added(const char *id);           // a world has come in: the menu reads its list again, and gives it a name of its own
+void world_menu_changed(void);                   // one of them has changed: the menu reads its list again

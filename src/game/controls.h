@@ -19,22 +19,27 @@ typedef enum { ACT_NONE, ACT_USE, ACT_CANCEL, ACT_ITEM_PREV, ACT_ITEM_NEXT, ACT_
 typedef enum { MOVE_NONE, MOVE_WALK, MOVE_MARK, MOVE_CAMERA, MOVE_COUNT } Move;
 typedef enum { BACK_WALK, BACK_ONCE, BACK_COUNT } CameraBack;                // when the camera returns to him: when he walks, or as soon as the stick is let go
 enum { SPEED_LEAST = 1, SPEED_MIDDLE = 5, SPEED_MOST = 10 };                 // how fast a stick moves the camera and the marker
-typedef enum { HINTS_ON, HINTS_OFF, HINTS_COUNT } Hints;                      // the line that tells what the buttons do
+typedef enum { HINTS_ON, HINTS_AUTO, HINTS_OFF, HINTS_COUNT } Hints;          // the line that tells what the buttons do; auto: it goes when nothing in it changed for a while
 typedef enum { SEE_ALL, SEE_MUCH, SEE_BACK, SEE_NOT, SEE_COUNT } See;         // what is see-through of that line: all of it, all of it and more so, only the blue behind it, nothing
 typedef enum { LOUD_NORMAL, LOUD_LOUD, LOUD_LOUDER, LOUD_COUNT } Loud;
 typedef enum { ARROWS_AUTO, ARROWS_SHOWN, ARROWS_HIDDEN, ARROWS_COUNT } Arrows;                               // the game's on-screen arrows
 typedef enum { PICTURE_AUTO, PICTURE_SHARP, PICTURE_FASTER, PICTURE_FASTEST, PICTURE_COUNT } PictureSize;                  // its size (main_vita.c)
+typedef enum { CRYSTALS_FREE, CRYSTALS_SHOP, CRYSTALS_COUNT } Crystals;       // the crystal shop: its packs for nothing, or as it was (shop.c)
 typedef enum { PAGE_HOLD, PAGE_OFF, PAGE_COUNT } PageHold;                     // holding the inventory's button: the page of the Blockhead himself
 typedef enum { HEADS_HOLD, HEADS_ON_PAGE, HEADS_BOTH, HEADS_OFF, HEADS_COUNT } Heads;              // how L and R go to another Blockhead: held, or on that page
 typedef enum { TOUCHES_ON, TOUCHES_OFF, TOUCHES_COUNT } Touches;              // our own buttons in the game's menus, for playing by touch alone (touch_buttons.c)
 typedef enum { DRAW_GOLD, DRAW_ALL, DRAW_COUNT } Draw;                       // what L and R take out of a basket: the gold slot only, or everything one by one
 typedef enum { REST_ONE, REST_FIVE, REST_NEVER, REST_COUNT } Rest;           // after how many minutes without a touch or a button the game pauses itself
-typedef struct { uint8_t button[PAD_BUTTONS], dir[DIR_COUNT], arrows, hints, loud, picture, page, heads, touches, back, speed, draw, rest, see; } Layout;
+typedef enum { FPS_AUTO, FPS_60, FPS_30, FPS_COUNT } Fps;
+typedef enum { INFO_OFF, INFO_CLOCK, INFO_PLACE, INFO_FPS, INFO_ALL, INFO_COUNT } Info;            // a small line at the top (info.c)
+typedef enum { STORE_ALL, STORE_SAME, STORE_COUNT } Store;                 // "store all": all that is in the baskets, or only what the chest already has some of
+typedef struct { uint8_t button[PAD_BUTTONS], dir[DIR_COUNT], arrows, hints, loud, picture, crystals, page, heads, touches, back, speed, draw, rest, see, fps, battery, nohud, film, info, store; } Layout;
 extern Layout g_layout;
 void layout_default(void);
+void layout_first(int fps, bool battery);         // before layout_load(): from settings.txt
 void layout_load(void);                          // <data folder>/controls.txt
 void layout_save(void);
-const char *layout_button_name(int i), *layout_dir_name(int i), *layout_action_text(int action), *layout_move_text(int move), *layout_arrows_text(int a), *layout_hints_text(int h), *layout_loud_text(int l), *layout_picture_text(int p), *layout_page_text(int p), *layout_heads_text(int h), *layout_touches_text(int t), *layout_back_text(int b), *layout_draw_text(int d), *layout_rest_text(int r), *layout_see_text(int s);
+const char *layout_button_name(int i), *layout_dir_name(int i), *layout_action_text(int action), *layout_move_text(int move), *layout_arrows_text(int a), *layout_hints_text(int h), *layout_loud_text(int l), *layout_picture_text(int p), *layout_crystals_text(int c), *layout_page_text(int p), *layout_heads_text(int h), *layout_touches_text(int t), *layout_back_text(int b), *layout_draw_text(int d), *layout_rest_text(int r), *layout_see_text(int s), *layout_fps_text(int f), *layout_info_text(int i);
 
 // ---- on the game's main thread ------------------------------------------------------------------------------------------
 void controls_setup(uintptr_t app);              // after linking: finds the game's fields, turns "View achievements" into "Controls"

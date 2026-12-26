@@ -9,6 +9,7 @@
 #include "spots.h"
 #include "touch_buttons.h"
 #include "fast_png.h"
+#include "trim.h"
 #include "farewell.h"
 #include "photo.h"
 #include "faster.h"
@@ -19,6 +20,8 @@
 #include "libs.h"
 #include "names.h"
 #include "pack.h"
+#include "hud.h"
+#include "sky.h"
 #include "stops.h"
 #include "stretch.h"
 #include "patches.h"
@@ -75,7 +78,10 @@ static void *mem_check(void *p, size_t n) {      // says so in the log: the cras
     if (__builtin_expect(!p && n, 0) && said < 10) { said++; LOGE("game", "OUT OF MEMORY: %u KB asked, %u MB in use", (unsigned)(n >> 10), (unsigned)(mallinfo().uordblks >> 20)); }
     return p;
 }
-static void *mem_malloc(size_t n) { return mem_check(malloc(n), n); }
+static void *mem_malloc(size_t n) {
+    if (__builtin_expect(n == g_fast_png_wanted && n, 0)) { void *p = fast_png_lend(n); if (p) return p; }
+    return mem_check(malloc(n), n);
+}
 static void *mem_calloc(size_t c, size_t n) { return mem_check(calloc(c, n), c * n); }
 static void *mem_realloc(void *p, size_t n) { return mem_check(realloc(p, n), n); }
 static void *mem_tagged(size_t n, int tag) { (void)tag; return mem_malloc(n); }
@@ -256,7 +262,7 @@ bool game_load(const GameSetup *s) {
     hook_files(g_mod[0]);
     patches_apply();
     speed_setup();
-    for (int i = 0; i < NLIBS; i++) if (!strcmp(g_libs[i], "Application")) { controls_setup(g_mod[i]->base); parts_setup(g_mod[i]->base); fast_png_setup(g_mod[i]->base); autosave_setup(g_mod[i]->base); farewell_setup(g_mod[i]->base); photo_setup(g_mod[i]->base); if (!getenv("BH_NOFAST")) { faster_setup(g_mod[i]->base); noise_setup(g_mod[i]->base); light_setup(g_mod[i]->base); things_setup(g_mod[i]->base); names_setup(g_mod[i]->base); stretch_setup(g_mod[i]->base); pack_setup(g_mod[i]->base); stops_setup(g_mod[i]->base); } }
+    for (int i = 0; i < NLIBS; i++) if (!strcmp(g_libs[i], "Application")) { controls_setup(g_mod[i]->base); parts_setup(g_mod[i]->base); fast_png_setup(g_mod[i]->base); trim_setup(g_mod[i]->base); autosave_setup(g_mod[i]->base); farewell_setup(g_mod[i]->base); photo_setup(g_mod[i]->base); if (!getenv("BH_NOFAST")) { faster_setup(g_mod[i]->base); noise_setup(g_mod[i]->base); light_setup(g_mod[i]->base); things_setup(g_mod[i]->base); names_setup(g_mod[i]->base); stretch_setup(g_mod[i]->base); pack_setup(g_mod[i]->base); stops_setup(g_mod[i]->base); } }
     set_environment();
     return start_main_thread();
 }
@@ -316,6 +322,7 @@ static void set_interval(int n) {
     LOGI("speed", "aiming at %d pictures a second", 60 / n);
     g_interval = n;
 }
+void game_aim(int fps) { set_interval(fps == 30 ? 2 : 1); }
 void *game_view_controller(void) { return g_view_controller; }   // -[... drawFrame] was last sent to it; NULL before that
 void game_swap_took(uint64_t us) { g_swap_us += us; }
 static void next_picture(void *self) {           // on the timer's own thread, while it fires
@@ -335,6 +342,7 @@ static void draw_frame(void *self, void *cmd) {
     g_view_controller = self;
     away_picture(self);
     ((void (*)(void *, void *))g_draw_frame)(self, cmd);
+    sky_picture_done();
     uint64_t t1 = plat_us(), work = t1 - t0 - (g_swap_us < t1 - t0 ? g_swap_us : 0);
     if (gq_busy_us() > work) work = gq_busy_us();                          // the drawing thread has more to do than this one
     static uint64_t last;
@@ -367,7 +375,7 @@ static void speed_setup(void) {
     if (g_clock.link && g_clock.timer && g_clock.interval && g_clock.now) *(void **)&g_clock.set = so_symbol_any("CFRunLoopTimerSetNextFireDate");
     if (!g_clock.set) LOGW("speed", "the game's clock cannot be led; late pictures will skip a tick");
     g_draw_frame = so_hook_arm_keep(g_app + 0x781a44, (void *)draw_frame);
-    if (g_setup.fps != 30) set_interval(1);
+    set_interval(g_layout.fps == FPS_30 ? 2 : 1);
 }
 
 // ---- input ---------------------------------------------------------------------------------------------
@@ -410,8 +418,8 @@ static bool ours(Input *in) {                    // what is not for the game is 
         const TouchKind kind = (TouchKind)in->what;
         uint8_t *whose = &g_whose[in->ours ? 8 : p.id & 7];
         const bool front = ui_in_front();        // a system pop-up, or a screen of ours
-        if (kind == TOUCH_DOWN) *whose = front ? POPUP : !in->ours && (creative_took(kind, p) || touch_buttons_took(kind, p)) ? OURS : GAME;
-        else if (*whose == OURS && !creative_took(kind, p)) touch_buttons_took(kind, p);
+        if (kind == TOUCH_DOWN) *whose = front ? POPUP : !in->ours && (creative_took(kind, p) || touch_buttons_took(kind, p) || hud_took(kind, p)) ? OURS : GAME;
+        else if (*whose == OURS && !creative_took(kind, p) && !touch_buttons_took(kind, p)) hud_took(kind, p);
         if (*whose == OURS && kind == TOUCH_DOWN) controls_touched();                      // the words about buttons go: they would lie over ours for fingers
         if (*whose == POPUP && front) ui_touch(kind, p.x, p.y);
         if (*whose == GAME && front && kind == TOUCH_UP) in->what = TOUCH_CANCEL;

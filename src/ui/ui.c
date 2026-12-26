@@ -1,8 +1,10 @@
 // See ui.h. Views hold their frame in screen pixels, as Apportable gives them. Text is drawn with the game's own font.
 #include "signs.h"
 #include "ui.h"
+#include "skin.h"
 #include "sign_text.h"
 #include "controls_screen.h"
+#include "menu.h"
 #include "../android/bionic.h"
 #include "../android/vfs.h"
 #include "../core/log.h"
@@ -43,7 +45,8 @@ typedef struct View {
 
 static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;
 static View *g_window;
-static bool g_dirty, g_visible;
+static bool g_dirty, g_visible;                  // the views of the game: painted by the processor into a picture as large as the screen
+static bool g_new_skin, g_skin;                   // our menus and the look of the pop-ups (skin.c): something changed; they are on the screen
 
 // ---- system alerts (UIAlertView): drawn by us entirely ---------------------------------------------------
 typedef struct Alert { int refs, object, cancel; char *title, *message, *cancel_title; struct { char *t; int index; } b[4]; int nb; bool shown; View *field; struct Alert *next; } Alert;
@@ -389,7 +392,9 @@ static jvalue a_message(ARGS) { char *t = strdup(photo_words(jni_string_utf(a[0]
 static jvalue a_cancel_index(ARGS) { ON_ALERT(x, x->cancel = a[0].i); }
 static jvalue a_cancel_title(ARGS) { char *t = copy_text(a[0].l); ON_ALERT(x, free(x->cancel_title); x->cancel_title = t); }
 static jvalue a_button(ARGS) { char *t = copy_text(a[0].l); ON_ALERT(x, if (x->nb < 4) { x->b[x->nb].t = t; x->b[x->nb++].index = a[1].i; } else free(t)); }
+static int g_stay[2];                            // random play on the bench stays in the game: "Exit?" is always answered with no
 static void alert_in(Alert *x) {                 // with g_m held
+    if (plat_is_bench() && getenv("BH_STAY") && x->title && !strcmp(x->title, "Exit?")) { g_stay[0] = x->object; g_stay[1] = x->cancel; }
     x->shown = true; x->next = NULL;
     Alert **p = &g_alert;
     while (*p) p = &(*p)->next;
@@ -442,6 +447,21 @@ static void paint_alert(const Alert *x) {
     float bx, by, bh, mh;
     Choice ch[6];
     int n = alert_layout(x, &bx, &by, &bh, &mh, ch);
+    if (skin_open()) {                           // as the game's own windows look
+        const float size = 20;
+        int lines = x->message ? skin_lines(0, 0, 508, x->message, size, 0, 1, 0, false) : 0;
+        const float step = lines ? fminf(27, mh / (float)lines) : 0;
+        skin_box(0, 0, W, H, 0xa0060a22u);
+        skin_window(bx, by, 560, bh, NULL);
+        skin_fit(480, by + 36, x->title ? x->title : "", SKIN_SIZE, 1, SKIN_WHITE, 520);
+        if (lines) skin_lines(480, by + 64 + mh / 2 - (float)(lines - 1) * step / 2, 508, x->message, size, step, 1, SKIN_WHITE, true);
+        if (x->field) {
+            skin_window(bx + 24, by + 66 + mh, 512, FIELD - 6, NULL);
+            skin_fit(480, by + 66 + mh + (FIELD - 6) / 2.0f, x->field->text ? x->field->text : "", SKIN_SIZE, 1, SKIN_WHITE, 490);
+        }
+        for (int i = 0; i < n; i++) { skin_button(ch[i].x, ch[i].y, ch[i].w, ch[i].h, SKIN_BLUE, false, false); skin_fit(ch[i].x + ch[i].w / 2, ch[i].y + ch[i].h / 2 - 1, ch[i].t, 24, 1, SKIN_WHITE, ch[i].w - 16); }
+        return;
+    }
     fill(all, 0, 0, W, H, 0x90000000u, 255);
     fill(all, bx - 3, by - 3, 566, bh + 6, 0xffb8c8e8u, 255);
     fill(all, bx, by, 560, bh, 0xff14204cu, 255);
@@ -457,9 +477,10 @@ static void paint_alert(const Alert *x) {
         text(all, ch[i].x, ch[i].y, ch[i].w, ch[i].h, ch[i].t, 24, 1, 1, 0xffffffffu, 255, true);
     }
 }
-void ui_changed(void) { pthread_mutex_lock(&g_m); g_dirty = true; pthread_mutex_unlock(&g_m); }
+void ui_changed(void) { __atomic_store_n(&g_new_skin, true, __ATOMIC_RELEASE); }
 void ui_paint_on(uint32_t *px, int w, int h) { g_to.own = !px; g_to.px = px ? px : g_px; g_to.w = px ? w : W; g_to.h = px ? h : H; }
 static Clip whole(void) { return (Clip){ 0, 0, g_to.w, g_to.h }; }
+uint32_t *ui_canvas(int *w, int *h) { *w = g_to.w; *h = g_to.h; if (g_to.own) g_visible = true; return g_to.px; }
 void ui_box(float x, float y, float w, float h, uint32_t argb) { fill(whole(), x, y, w, h, argb, 255); }
 void ui_text(float x, float y, float w, float h, const char *s, float size, int align, uint32_t argb) { text(whole(), x, y, w, h, s, size, align, 0, argb, 255, true); }
 float ui_text_width(const char *s, float size) {
@@ -485,7 +506,8 @@ static void sign(int which, float x, float y, float size, uint32_t argb) {      
         dot((int)x + px, (int)y + py, argb, (float)n / 16);
     }
 }
-static const char *button_word(int button) { return button == PAD_L ? "L" : button == PAD_R ? "R" : button == PAD_START ? "START" : button == PAD_SELECT ? "SELECT" : NULL; }
+static int sign_of_button(int button) { return button >= 0 && button < 4 ? button : button == PAD_L ? 4 : button == PAD_R ? 5 : button == UI_LSTICK ? 6 : button == UI_RSTICK ? 7 : -1; }
+static const char *button_word(int button) { return button == PAD_START ? "START" : button == PAD_SELECT ? "SELECT" : NULL; }
 float ui_button_width(int button, float size) {
     const char *word = button_word(button);
     return word ? fmaxf(size, ui_text_width(word, size * 0.62f) + size * 0.5f) : size;
@@ -498,7 +520,7 @@ void ui_ring(float x, float y, float r, float width, float part, uint32_t argb) 
     }
 }
 void ui_button(int button, float x, float y, float size) {
-    if (button >= 0 && button < 4) { sign(button, x, y, size, 0xffffffffu); return; }
+    if (sign_of_button(button) >= 0) { sign(sign_of_button(button), x, y, size, 0xffffffffu); return; }
     const char *word = button_word(button);
     float w = ui_button_width(button, size), half = size / 2, cx = x + w / 2, cy = y + half;
     for (int py = (int)y - 1; py <= (int)(y + size) + 1; py++) for (int px = (int)x - 1; px <= (int)(x + w) + 1; px++) {
@@ -509,18 +531,14 @@ void ui_button(int button, float x, float y, float size) {
         } else if (button == UI_DPAD) {
             float a = fabsf(dx) / half, b = fabsf(dy) / half, d = fminf(fmaxf(a - 0.36f, b - 0.95f), fmaxf(a - 0.95f, b - 0.36f)) * half;
             dot(px, py, 0xffffffffu, 0.5f - d);
-        } else if (button == UI_LSTICK || button == UI_RSTICK) {
-            float r = hypotf(dx, dy);
-            dot(px, py, 0xffffffffu, 1.6f - fabsf(r - half * 0.92f));
-            dot(px, py, 0xffffffffu, half * 0.68f - r + 0.5f);
         }
     }
     if (word) ui_text(x, y, w, size, word, size * 0.62f, 1, 0xff141c30u);
-    if (button == UI_LSTICK || button == UI_RSTICK) ui_text(x, y, w, size, button == UI_LSTICK ? "L" : "R", size * 0.55f, 1, 0xff141c30u);
 }
 
 static int find_buttons(View *v, float px, float py, UiPlace *to, int n, int most);
 static void press_alert(int object, int index) {                           // without g_m
+    if (g_stay[0] && g_stay[0] == object) index = g_stay[1];
     jni_call_static("com/apportable/ui/AlertView", "nativeOnClick", "(II)V", NULL, object, index);
     jni_call_static("com/apportable/ui/AlertView", "nativeOnDismiss", "(I)V", NULL, object);
 }
@@ -729,15 +747,25 @@ void ui_draw(void) {
             ui_paint_on(NULL, 0, 0);
             if (g_window && log_debug()) show_tree(g_window, 0);
             if (g_window) paint(g_window, 0, 0, (Clip){ 0, 0, W, H }, 1);
-            if (g_alert) paint_alert(g_alert);
-            if (controls_screen_open()) controls_screen_paint();
+            if (g_alert && !skin_open()) paint_alert(g_alert);             // without the game's pictures: plain
         }
         if (!g_visible) { free(g_px); g_px = NULL; overlay_free(OVERLAY_POPUPS); }
     }
     if (g_visible) overlay_picture(OVERLAY_POPUPS, g_px, W, H, 0, 0, 1, changed);
+    const bool ours = controls_screen_open();
+    if (__atomic_exchange_n(&g_new_skin, false, __ATOMIC_ACQ_REL) || changed || (ours && menu_moving())) {
+        for (int i = 0; i < 2; i++) {
+            skin_begin();
+            if (g_alert && skin_open()) paint_alert(g_alert);
+            if (ours) controls_screen_paint();
+            if (skin_end()) break;
+        }
+        g_skin = skin_count() > 0;
+    }
+    if (g_skin) { skin_show(); if (ours) menu_glow(); }
     pthread_mutex_unlock(&g_m);
 }
-bool ui_visible(void) { return g_visible; }
+bool ui_visible(void) { return g_visible || g_skin; }
 
 #define UI "com/apportable/ui/"
 #define BMP "android/graphics/Bitmap"

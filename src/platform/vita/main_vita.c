@@ -20,6 +20,7 @@
 #include "../../game/ground.h"
 #include "../../game/controls.h"
 #include "../../game/fast_png.h"
+#include "../../game/trim.h"
 #include "../../game/game.h"
 #include "../../game/photo.h"
 #include "../../game/parts.h"
@@ -49,7 +50,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define APP_VERSION "0.10.4 (alpha)"
+#define APP_VERSION "0.11.2 (alpha)"
 #define SCREEN_W 960
 #define SCREEN_H 544
 
@@ -253,6 +254,7 @@ static uint64_t g_calm_since;                    // the menu has been running sm
 static bool not_calm(void) { return !__atomic_load_n(&g_calm_since, __ATOMIC_ACQUIRE); }
 static int g_copying;                            // 0 no, 1 at it, 2 done, 3 put off
 static void *copy_worlds(void *unused) {
+    plat_helper_thread("copies of worlds");
     __atomic_store_n(&g_copying, worlds_copies(not_calm, late_count) ? 2 : 3, __ATOMIC_RELEASE);
     return unused;
 }
@@ -294,6 +296,7 @@ int main(void) {
     LOGI("vita", "Blockheads Vita %s, built %s", APP_VERSION, __DATE__);
     Settings set = settings_load();
     g_keep_details = set.detailed_log;
+    layout_first(set.fps, set.low_power);
     log_set_level(LOG_DEBUG);                    // until the game shows something: one log must be enough to find what stopped it
     log_memory("start");
 
@@ -327,6 +330,7 @@ int main(void) {
     sym_override_table(g_photo_syms);
     sym_override_table(g_egl_syms);
     sym_override_table(g_gl_vita_syms);
+    g_trim_off = set.old_windows;
     if (!set.one_thread) gq_setup((const SymEntry *const[]){ g_gl_syms, g_gl_more_syms, g_gl_vita_syms }, 3, (const SymEntry *const[]){ g_gl_state_syms }, 1);
     g_show_picture = show_picture;
     g_gfx_programs = programs_ready;
@@ -362,12 +366,12 @@ int main(void) {
         buttons_were = pad.buttons;
         if (!(pad.buttons & SCE_CTRL_START) || !(pad.buttons & SCE_CTRL_SELECT)) combo_since = 0;
         else if (!combo_since) combo_since = plat_ms();
-        else if (plat_ms() - combo_since > 1000) break;
+        else if (plat_ms() - combo_since > 1500) break;
         if (__atomic_load_n(&g_close, __ATOMIC_ACQUIRE)) break;
 
         GameSpeed s = game_speed();
         if (s.worst_us / 1000.0f > worst_ms) worst_ms = (float)s.worst_us / 1000.0f;
-        if (s.count != seen) { seen = s.count; choose_picture(&s); if (set.low_power) save_power(&s); }
+        if (s.count != seen) { seen = s.count; choose_picture(&s); if (g_layout.battery) save_power(&s); else if (g_speed_now) set_speed(0); }
         uint64_t now = plat_ms();
         static unsigned long shown_last;
         static uint64_t shown_at;

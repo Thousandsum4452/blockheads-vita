@@ -1,6 +1,7 @@
 // Everything of ours that lies over the game's picture. The game keeps its OpenGL state in its head and does not expect anybody else to
 // draw, so the few settings used here are followed as the game makes them (g_gl_state_syms) and put back afterwards.
 #include "ui.h"
+#include "skin.h"
 #include "../core/log.h"
 #include "../gfx/still.h"
 #include "../loader/symbols.h"
@@ -121,8 +122,7 @@ static bool program(void) {
 }
 
 typedef struct { float x, y, u, v, r, g, b, a; } Point;                   // x, y: -1..1; colour premultiplied
-static void begin(const Point *p, int n) {
-    p = gq_keep(p, (size_t)n * sizeof *p);
+static void ready(void) {
     glUseProgram(g_prog);
     glBindBuffer(ARRAY_BUFFER, 0);
     glViewport(0, 0, SCREEN_W, SCREEN_H);
@@ -131,6 +131,10 @@ static void begin(const Point *p, int n) {
     glBlendFunc(1, 0x0303);                      // premultiplied: ONE, ONE_MINUS_SRC_ALPHA
     glColorMask(1, 1, 1, 1);
     for (unsigned i = 0; i < 3; i++) glEnableVertexAttribArray(i);
+}
+static void begin(const Point *p, int n) {
+    p = gq_keep(p, (size_t)n * sizeof *p);
+    ready();
     glVertexAttribPointer(0, 2, 0x1406, 0, sizeof *p, &p->x);
     glVertexAttribPointer(1, 2, 0x1406, 0, sizeof *p, &p->u);
     glVertexAttribPointer(2, 4, 0x1406, 0, sizeof *p, &p->r);
@@ -197,6 +201,49 @@ void overlay_picture(int slot, const uint32_t *px, int w, int h, float x, float 
 }
 void overlay_free(int slot) {
     if (g_tex[slot]) { glDeleteTextures(1, &g_tex[slot]); g_tex[slot] = 0; }
+}
+
+// ---- the menus --------------------------------------------------------------------------------------------------------------
+static unsigned g_sheet;
+void overlay_sheet(const uint32_t *px) {
+    glActiveTexture(TEXTURE0);
+    if (g_sheet) glDeleteTextures(1, &g_sheet);
+    g_sheet = new_texture(SKIN_SHEET_W, SKIN_SHEET_H, px, true);
+    glBindTexture(TEXTURE_2D, g_s.tex[0]);
+    glActiveTexture(TEXTURE0 + g_s.unit);
+}
+void overlay_sheet_part(int x, int y, int w, int h, const uint32_t *px) {
+    if (!g_sheet) return;
+    glActiveTexture(TEXTURE0);
+    glBindTexture(TEXTURE_2D, g_sheet);
+    glTexSubImage2D(TEXTURE_2D, 0, x, y, w, h, 0x1908, 0x1401, px);
+    glBindTexture(TEXTURE_2D, g_s.tex[0]);
+    glActiveTexture(TEXTURE0 + g_s.unit);
+}
+typedef struct { float x, y, u, v; uint32_t c; } Small;                    // the colour in four bytes: a page of the help is 1500 letters
+void overlay_skin(const SkinQuad *q, int n) {
+    enum { MOST = 512 };                         // in one go: the queue copies them
+    static Small p[MOST * 6];
+    if (!g_sheet || !program()) return;
+    for (int from = 0; from < n; from += MOST) {
+        const int many = n - from < MOST ? n - from : MOST;
+        for (int i = 0; i < many; i++) {
+            const SkinQuad *s = &q[from + i];
+            const float x0 = s->x0 / SCREEN_W * 2 - 1, x1 = s->x1 / SCREEN_W * 2 - 1, y0 = 1 - s->y0 / SCREEN_H * 2, y1 = 1 - s->y1 / SCREEN_H * 2;
+            const Small a = { x0, y0, s->u0, s->v0, s->top }, b = { x1, y0, s->u1, s->v0, s->top }, c = { x0, y1, s->u0, s->v1, s->bottom }, d = { x1, y1, s->u1, s->v1, s->bottom };
+            Small *t = &p[i * 6];
+            t[0] = a; t[1] = b; t[2] = c; t[3] = b; t[4] = d; t[5] = c;
+        }
+        const Small *at = gq_keep(p, (size_t)many * 6 * sizeof *p);
+        glActiveTexture(TEXTURE0);
+        glBindTexture(TEXTURE_2D, g_sheet);
+        ready();
+        glVertexAttribPointer(0, 2, 0x1406, 0, sizeof *at, &at->x);
+        glVertexAttribPointer(1, 2, 0x1406, 0, sizeof *at, &at->u);
+        glVertexAttribPointer(2, 4, 0x1401, 1, sizeof *at, &at->c);
+        glDrawArrays(4, 0, many * 6);
+        end();
+    }
 }
 
 // ---- the glow: a bright line around something with a soft light on both sides ----------------------------------------------

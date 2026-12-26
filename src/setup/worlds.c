@@ -397,7 +397,7 @@ bool worlds_copies(bool (*stop)(void), unsigned (*writes)(void)) {
 
 // ---- backups: made when the player asks for one, and never touched again ------------------------------------------------------
 // <data folder>/backups/<NAME> <date and time>, with the world as in a folder of the game's own, and backup.txt: the world's ID, its
-// name, seconds since 1970, and "creative" when it had that.
+// name, seconds since 1970, "creative" or "ordinary", and why it was made, when not by hand.
 static void clean_name(const char *name, char *to, size_t size) {
     size_t k = 0;
     for (const char *s = name; *s && k + 1 < size && k < 40; s++) {
@@ -408,7 +408,7 @@ static void clean_name(const char *name, char *to, size_t size) {
     to[k] = 0;
 }
 static bool backup_of(const char *folder, Backup *b) {
-    char p[PATH], *line[4] = { "", "", "", "" };
+    char p[PATH], *line[5] = { "", "", "", "", "" };
     struct stat st;
     memset(b, 0, sizeof *b);
     if (strlen(folder) >= sizeof b->folder) return false;
@@ -421,12 +421,13 @@ static bool backup_of(const char *folder, Backup *b) {
     free(d.p);
     int n = 0;
     char *rest;
-    for (char *s = strtok_r(t, "\r\n", &rest); s && n < 4; s = strtok_r(NULL, "\r\n", &rest)) line[n++] = s;
+    for (char *s = strtok_r(t, "\r\n", &rest); s && n < 5; s = strtok_r(NULL, "\r\n", &rest)) line[n++] = s;
     if (n < 3 || strspn(line[0], "0123456789abcdef") != ID) return false;
     memcpy(b->id, line[0], ID);
     snprintf(b->name, sizeof b->name, "%s", line[1]);
     b->when = strtoll(line[2], NULL, 10);
     b->creative = !strcmp(line[3], "creative");
+    snprintf(b->why, sizeof b->why, "%s", line[4]);
     snprintf(p, sizeof p, "%s/backups/%s/world_db/data.mdb", plat_data_dir(), folder);
     if (stat(p, &st) != 0) return false;
     b->kb = (unsigned)(st.st_size >> 10);
@@ -463,7 +464,7 @@ static void empty_out(const char *path) {        // a folder of ours that is not
         rmdir(p);
     }
 }
-BackupResult worlds_backup(const char *id, bool creative, unsigned (*writes)(void)) {
+BackupResult worlds_backup(const char *id, bool creative, const char *why, unsigned (*writes)(void)) {
     char p[PATH + 40], to[PATH], name[48], note[200];
     uint64_t total, avail;
     struct tm at;
@@ -500,7 +501,7 @@ BackupResult worlds_backup(const char *id, bool creative, unsigned (*writes)(voi
             snprintf(p, sizeof p, "%s/map/default", to);
             copy_map(maps_of(id, from), p);
             snprintf(p, sizeof p, "%s/backup.txt", to);                    // last: without it the folder is no backup
-            ok = write_all(p, note, (size_t)snprintf(note, sizeof note, "%s\r\n%s\r\n%lld\r\n%s\r\n", id, w.name, (long long)now, creative ? "creative" : ""));
+            ok = write_all(p, note, (size_t)snprintf(note, sizeof note, "%s\r\n%s\r\n%lld\r\n%s\r\n%s\r\n", id, w.name, (long long)now, creative ? "creative" : "ordinary", why ? why : ""));
         }
         if (!ok) empty_out(to);
         r = ok ? BACKUP_OK : BACKUP_FAILED;
@@ -534,6 +535,54 @@ BackupResult worlds_put_back(const char *folder, char id[ID + 1]) {
     LOGI("worlds", "%s: %s", folder, id[0] ? "put back" : "could not be put back");
     return id[0] ? BACKUP_OK : BACKUP_FAILED;
 }
+// The new database is written beside the old one, and then they change places. Whatever stops in between is put right at the next start.
+static void put_right(const char *id) {
+    char now[PATH], old[PATH], fresh[PATH];
+    snprintf(now, sizeof now, "%s/%s/world_db/data.mdb", g_saves, id);
+    snprintf(old, sizeof old, "%s/%s/world_db/data.old", g_saves, id);
+    snprintf(fresh, sizeof fresh, "%s/%s/world_db/data.new", g_saves, id);
+    if (exists(old) && !exists(now) && rename(old, now) == 0) LOGW("worlds", "%s: going back to a backup was not finished, so it is as it was", id);
+    if (exists(now)) { unlink(old); unlink(fresh); }
+}
+BackupResult worlds_go_back(const char *folder, const char *id, unsigned (*writes)(void)) {
+    char now[PATH], old[PATH], fresh[PATH], from[PATH], to[PATH];
+    Backup b;
+    World w;
+    uint64_t total, avail;
+    if (!folder[0] || strchr(folder, '/') || !backup_of(folder, &b) || strcmp(b.id, id)) return BACKUP_FAILED;
+    for (int i = 0; writes && writes() & 1; i++) { if (i == 200) return BACKUP_FAILED; plat_sleep_ms(50); }                       // the last save of a world is still on its way to the card
+    if (plat_disk_space(plat_data_dir(), &total, &avail) && avail < (100u << 20)) return BACKUP_FULL;
+    pthread_mutex_lock(&g_one);
+    where_saves_are();
+    snprintf(from, sizeof from, "%s/backups/%s/world_db/data.mdb", plat_data_dir(), folder);
+    snprintf(now, sizeof now, "%s/%s/world_db/data.mdb", g_saves, id);
+    snprintf(old, sizeof old, "%s/%s/world_db/data.old", g_saves, id);
+    snprintf(fresh, sizeof fresh, "%s/%s/world_db/data.new", g_saves, id);
+    Data d = read_all(from);
+    bool ok = d.p && look_into(d, &w) && !strcmp(w.id, id) && exists(now);
+    if (ok) { unlink(fresh); ok = write_all(fresh, d.p, d.n); }
+    free(d.p);
+    if (ok) { d = read_all(fresh); ok = d.p && look_into(d, &w); free(d.p); }                    // it can be read again
+    if (ok) {
+        unlink(old);
+        ok = rename(now, old) == 0;
+        if (ok && rename(fresh, now) != 0) { rename(old, now); ok = false; }
+    }
+    if (ok) {
+        unlink(old);
+        maps_of(id, to);                         // and the pictures of its map
+        DIR *dir = opendir(to);
+        for (struct dirent *e; dir && (e = readdir(dir));) if (map_name(e->d_name)) { char q[PATH + 300]; snprintf(q, sizeof q, "%s/%s", to, e->d_name); unlink(q); }
+        if (dir) closedir(dir);
+        make_dirs(to);
+        snprintf(from, sizeof from, "%s/backups/%s/map/default", plat_data_dir(), folder);
+        g_stop = NULL;
+        copy_map(from, to);
+    } else unlink(fresh);
+    pthread_mutex_unlock(&g_one);
+    LOGI("worlds", "%s: %s", folder, ok ? "the world is as it was then" : "could not go back to it; the world is as it was");
+    return ok ? BACKUP_OK : BACKUP_FAILED;
+}
 void worlds_backup_remove(const char *folder) {
     char p[PATH];
     Backup b;
@@ -552,6 +601,7 @@ void worlds_maps(void) {
     snprintf(to, sizeof to, "%s/app/maps", plat_data_dir());
     mkdir(to, 0777);
     for (int i = 0; i < n; i++) {
+        put_right(ids[i]);
         if (exists(maps_of(ids[i], to))) continue;
         snprintf(from, sizeof from, "%s/%s/map/default", g_saves, ids[i]);
         if (is_dir(from) && rename(from, to) == 0) { mkdir(from, 0777); moved++; }

@@ -10,9 +10,10 @@ bool worlds_copies(bool (*stop)(void), unsigned (*writes)(void));
 void worlds_maps(void);                          // every start: the pictures of the maps are kept in app/maps (see bionic_common.c)
 
 // Backups the player asks for (the BACKUP button of each world): <data folder>/backups. Not on the thread that draws: they take a moment.
-typedef struct { char folder[80], id[33], name[64]; int64_t when; unsigned kb; bool creative; } Backup;                       // when: seconds since 1970
+typedef struct { char folder[80], id[33], name[64], why[24]; int64_t when; unsigned kb; bool creative; } Backup;              // when: seconds since 1970; why: "BEFORE CREATIVE", or empty
 typedef enum { BACKUP_OK, BACKUP_FULL, BACKUP_FAILED } BackupResult;
 int worlds_backups(const char *id, Backup *to, int most);                  // the newest first, those of that world before all others
-BackupResult worlds_backup(const char *id, bool creative, unsigned (*writes)(void));                    // writes(): as above, NULL: no world is open
+BackupResult worlds_backup(const char *id, bool creative, const char *why, unsigned (*writes)(void));                    // writes(): as above, NULL: no world is open
 BackupResult worlds_put_back(const char *folder, char id[33]);             // as a world beside the others; id: the one it got
+BackupResult worlds_go_back(const char *folder, const char *id, unsigned (*writes)(void));           // the world becomes what it was in that backup of it. In the menu only, and after a backup of how it is now
 void worlds_backup_remove(const char *folder);

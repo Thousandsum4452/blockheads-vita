@@ -18,6 +18,7 @@ typedef struct { int x, y; float wait; } Steps;  // for one use of pad_steps(); 
 bool pad_steps(Steps *st, const Scene *s, int *dx, int *dy);
 
 void game_sound(const char *name, float pitch);  // one of the game's own, such as "click.wav"
+bool game_sound_ready(const char *name);         // reads it from the card, if it has not been heard yet; false: there is none
 float pulse(void);                               // 0..1..0, about once a second, for things that glow
 bool controls_other_head(const Scene *s, int step);                        // to the next or previous Blockhead; false: he is the only one
 void controls_head_page(const Scene *s);         // opens the page of the Blockhead himself: sleep, needs, name

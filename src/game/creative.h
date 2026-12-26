@@ -11,6 +11,7 @@ void creative_switch(void);                      // on or off, for the open worl
 bool creative_has(const char *id);               // any world, by its ID
 void creative_mark(const char *id, bool on);     // one that is not open
 void creative_tick(const Scene *s);              // at every tick; s->ui NULL: no world is open
+void creative_rules_shown(bool on);              // the list of custom rules is open: it shows the world's own, and what he changes there is kept
 void creative_forget(void);                      // the world is about to go (farewell.c)
 
 bool creative_open(void);                        // the chest with everything

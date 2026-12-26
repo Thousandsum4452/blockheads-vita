@@ -10,6 +10,7 @@ typedef struct {
     const char *owner_class, *action;            // the owner's class and what it is told, "playButton:"; never NULL
     SpotKind kind;
     float x, y, w, h;                            // screen pixels, y down
+    float vw, vh;                                // how large its visible part is
     float cx, cy;                                // where a finger should go: the middle of its visible part
     bool enabled, world;                         // world: belongs to the screen around the world (inventory, pause button ...)
     float shown;                                 // how much of it can be seen, 0..1
@@ -28,3 +29,4 @@ void spots_render_slot(void *inventory_button, const float matrix[16], float dt,
 extern void (*g_spots_button)(void *button, const float matrix[16], float dt);                                     // after each button of a menu: another one can be drawn beside it
 void spots_render_button(void *button, const float matrix[16], float dt);
 void spots_log(void);                            // study aid
+extern bool (*g_spots_hide)(void);               // true: what lies over the world is not drawn now

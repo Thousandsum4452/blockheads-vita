@@ -30,4 +30,16 @@ patch_join:
     ldr     r12, =g_patch_join_next
     ldr     pc, [r12]
     .ltorg
-    .section .note.GNU-stack,"",%progbits
+    @ -[World preRenderUpdate:fastSlowDT:cameraZ:projectionMatrix:] has a matrix and more on the stack, so nothing of that is touched here.
+    .global sky_before_picture
+    .type sky_before_picture, %function
+sky_before_picture:
+    push    {r0, r1, r2, r3, r4, lr}
+    bl      sky_before
+    pop     {r0, r1, r2, r3, r4, lr}
+    ldr     r12, =g_sky_go_on
+    ldr     r12, [r12]
+    bx      r12
+    .ltorg
+
+.section .note.GNU-stack,"",%progbits

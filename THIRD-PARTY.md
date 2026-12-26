@@ -1,6 +1,6 @@
 # Work by others in Blockheads Vita
 
-The MIT licence in [LICENSE](LICENSE) is for our own code and pictures. These parts keep their own licence. The icon, the start picture and the background in `own-look` belong to Majic Jungle Software and are used with the permission of its creator: they are not under the MIT licence. The signs of the buttons and the bar behind them (`own-look/signs`) were given to this project for its button hints.
+The MIT licence in [LICENSE](LICENSE) is for our own code and pictures. These parts keep their own licence. The icon, the start picture and the background in `own-look` belong to Majic Jungle Software: they are not under the MIT licence. The signs of the buttons and the bar behind them (`own-look/signs`) were given to this project for its button hints.
 
 **The finished app (`.vpk`) as a whole is under the GNU GPL 3**, because one of the libraries in it, SceShaccCgExt, is. In short: whoever passes the app on also has to offer the full source code. Our part is in this repository, and the exact versions of the libraries are below.
 

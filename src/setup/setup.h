@@ -10,5 +10,5 @@ typedef void (*SetupProgress)(const char *what, float fraction);
 SetupResult setup_run(SetupProgress progress, char *msg, size_t msgn);      // msg: what to tell the user if it is not SETUP_OK
 
 // <data folder>/settings.txt; written with explanations if it is not there.
-typedef struct { int fps; bool low_power, detailed_log, one_thread; } Settings;          // fps: 0 = automatic, 60, 30
+typedef struct { int fps; bool low_power, detailed_log, one_thread, old_windows; } Settings;          // fps: 0 = automatic, 60, 30
 Settings settings_load(void);

@@ -1,12 +1,14 @@
 #include "fast_png.h"
 #include "patches.h"
 #include "png_read.h"
+#include "scene.h"
 #include "../android/vfs.h"
 #include "../core/log.h"
 #include "../core/waits.h"
 #include "../loader/so_loader.h"
 #include "../platform/platform.h"
 #include <pthread.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,7 +26,7 @@ static Last *last_of(bool take) {                // this thread's; take: or a fr
 
 // Reads a picture that is plain RGBA (png_read.c); NULL: leave it to the iOS layer. The small ones count too: the six of an animal that comes
 // into view for the first time took the original 60 thousandths of a second.
-static uint8_t *decode(const char *path, int *pw, int *ph) {
+uint8_t *fast_png_read(const char *path, int *pw, int *ph) {
     int fd = vfs_open(path);
     VfsStat st;
     uint8_t *file = NULL, *px = NULL;
@@ -57,6 +59,7 @@ static Ahead g_ahead[] = { { "HDTex/TileMap.png", 0, 0, 0, NULL }, { "HDTex/Item
 static pthread_mutex_t g_ahead_m = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_ahead_done = PTHREAD_COND_INITIALIZER;
 static void *read_ahead(void *unused) {
+    plat_helper_thread("pictures ahead");
     pthread_mutex_lock(&g_ahead_m);
     for (;;) {
         int i = 0;
@@ -68,7 +71,7 @@ static void *read_ahead(void *unused) {
         char path[160];
         int w = 0, h = 0;
         snprintf(path, sizeof path, FOLDER "%s", a->name);
-        uint8_t *px = decode(path, &w, &h);
+        uint8_t *px = fast_png_read(path, &w, &h);
         pthread_mutex_lock(&g_ahead_m);
         a->px = px; a->w = w; a->h = h;
         a->state = px ? AHEAD_READY : AHEAD_OVER;
@@ -131,6 +134,14 @@ static uint8_t *from_ahead(const char *path, int *w, int *h) {             // NU
     return px;
 }
 
+// A large picture used to be in memory twice: as it was read, and in the drawing area the game makes from it for the graphics chip. With a
+// world open there is no room for twice 16 MB (that was the crash when "Classic look" was switched). So the very next piece of memory of
+// just that size that the game's thread asks for is the picture itself, and what the game does with it then - clear it, draw the
+// picture into it - is already done.
+#define LARGE (4u << 20)
+uint32_t g_fast_png_wanted;                      // that size, 0: none. mem_malloc() of game.c looks at it
+static void *g_lent;                             // the pixels that are the game's now
+
 static struct {
     void *(*data)(void *); size_t (*width)(void *), (*height)(void *), (*stride)(void *); uint32_t (*info)(void *); void (*ctm)(float *, void *);      // of a drawing area in memory
     void *(*wrap)(void *, const void *, long, void *), *(*space)(void);
@@ -139,12 +150,30 @@ static struct {
     void (*release)(void *);
     void *(*retain)(void *);
     void (*set_pixels)(void *, void *, void *);  // SkBitmap::setPixels(pixels, colours)
-    void **by_free;                              // kCFAllocatorMalloc: the pixels end with free()
+    void **by_free, **by_nobody;                 // kCFAllocatorMalloc: the pixels end with free(); kCFAllocatorNull
 } g_cg;
 static void forget(Last *l) {
+    g_fast_png_wanted = 0;
     if (l->data) g_cg.release(l->data);
     l->data = l->image = NULL;
     __atomic_store_n(&l->thread, 0, __ATOMIC_RELEASE);
+}
+void *fast_png_lend(size_t n) {                  // NULL: no
+    Last *l = last_of(false);
+    g_fast_png_wanted = 0;
+    if (!l || !l->data || (size_t)l->w * (size_t)l->h * 4 != n || (l->w & (l->w - 1)) || (l->h & (l->h - 1))) return NULL;
+    void **in = l->data;                         // the CFData ends its bytes with free(): from now on the game does
+    for (int i = 2; i < 8; i++) if (in[i] == *g_cg.by_free) { in[i] = *g_cg.by_nobody; LOGD("png", "%s is not copied", l->path); return g_lent = (void *)(uintptr_t)g_cg.bytes(l->data); }
+    return NULL;
+}
+static float number(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
+static void (*g_clear)(void *, uint32_t, uint32_t, uint32_t, uint32_t);
+static const void *g_empty;         // the drawing area that was wiped clean just now, all of it
+static void on_clear(void *ctx, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {          // CGContextClearRect(context, rect)
+    if (g_lent && g_cg.data(ctx) == g_lent) return;
+    g_clear(ctx, x, y, w, h);
+    const float r[4] = { number(x), number(y), number(w), number(h) };
+    g_empty = r[0] <= 0 && r[1] <= 0 && r[0] + r[2] >= (float)g_cg.width(ctx) && r[1] + r[3] >= (float)g_cg.height(ctx) ? g_cg.data(ctx) : NULL;
 }
 static bool plain(void) {                        // the bench can go the old way, to compare
     const char *m = plat_is_bench() ? getenv("BH_PNG") : NULL;
@@ -162,7 +191,7 @@ static void *on_open(void *self, void *cmd, void *path) {
     int w = 0, h = 0;
     uint8_t *px = plain() ? NULL : from_ahead(p, &w, &h);
     const bool ready = px != NULL;
-    if (!px && !plain()) px = decode(p, &w, &h);
+    if (!px && !plain()) px = fast_png_read(p, &w, &h);
     if (!px) {
         self = g_open(self, cmd, path);
         if (plat_is_bench() && self && (l = last_of(true))) { l->image = patch_send(self, "CGImage"); strcpy(l->path, p); }
@@ -176,37 +205,59 @@ static void *on_open(void *self, void *cmd, void *path) {
     ((void **)image)[7] = g_cg.retain(data);
     self = patch_send1(self, "initWithCGImage:", image);
     g_cg.release(image); g_cg.release(space);
-    if (self && (l = last_of(true))) { l->image = patch_send(self, "CGImage"); l->data = data; l->w = w; l->h = h; strcpy(l->path, p); }
+    if (self && (l = last_of(true))) { l->image = patch_send(self, "CGImage"); l->data = data; l->w = w; l->h = h; strcpy(l->path, p); if (g_clear && (size_t)w * (size_t)h * 4 >= LARGE) g_fast_png_wanted = (uint32_t)w * (uint32_t)h * 4; }
     else g_cg.release(data);
     if ((t = plat_us() - t) > 200000 || ready) LOGI("png", "%s %s %u ms", strrchr(p, '/') ? strrchr(p, '/') + 1 : p, ready ? "was read ahead; waited" : "read in", (unsigned)(t / 1000));
     return self;
 }
 
 static void (*g_draw)(void *, uint32_t, uint32_t, uint32_t, uint32_t, void *);
-static float number(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
 static bool draw_fast(const Last *l, void *ctx, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {            // whole, unscaled, into memory of the same kind
     uint8_t *to = g_cg.data(ctx);
     size_t stride = g_cg.stride(ctx), row = (size_t)l->w * 4;
     float m[6];
-    if (!to || (int)g_cg.width(ctx) != l->w || (int)g_cg.height(ctx) != l->h || stride < row || g_cg.info(ctx) != 0x4001) return false;
+    const int wide = (int)g_cg.width(ctx), high = (int)g_cg.height(ctx);
+    if (!to || wide < l->w || high < l->h || stride < row || g_cg.info(ctx) != 0x4001) return false;
+    if ((wide != l->w || high != l->h) && to != g_empty) return false;     // smaller than the area: only onto nothing, where drawing over it is the same as copying
     if (number(x) != 0 || number(y) != 0 || number(w) != (float)l->w || number(h) != (float)l->h) return false;
     g_cg.ctm(m, ctx);
-    if (m[0] != 1 || m[1] != 0 || m[2] != 0 || m[3] != 1 || m[4] != 0 || m[5] != 0) return false;
+    if (m[0] != 1 || m[1] != 0 || m[2] != 0 || m[3] != 1 || m[4] != 0 || m[5] != roundf(m[5]) || m[5] < 0 || m[5] > (float)(high - l->h)) return false;
     const uint8_t *from = g_cg.bytes(l->data);
+    if (from == to) return true;
+    to += (size_t)(high - l->h - (int)m[5]) * stride;                      // y goes up there; the game moves its pictures to the top
     for (int i = 0; i < l->h; i++) memcpy(to + (size_t)i * stride, from + (size_t)i * row, row);
     return true;
 }
 static void on_draw(void *ctx, uint32_t x, uint32_t y, uint32_t w, uint32_t h, void *image) {     // CGContextDrawImage(context, rect, image)
     Last *l = image ? last_of(false) : NULL;
     if (l && l->image != image) l = NULL;
+    const uint64_t t = plat_us();
     if (!(l && l->data && draw_fast(l, ctx, x, y, w, h))) g_draw(ctx, x, y, w, h, image);
+    if (plat_us() - t > 800) LOGD("png", "a picture of %.0fx%.0f drawn into %ux%u, %#x at %.0f,%.0f: %u us %s", (double)number(w), (double)number(h), (unsigned)g_cg.width(ctx), (unsigned)g_cg.height(ctx), (unsigned)g_cg.info(ctx), (double)number(x), (double)number(y), (unsigned)(plat_us() - t), l ? l->path : "");
     if (l && plat_is_bench() && getenv("BH_PNG")) {                     // BH_PNG=old and BH_PNG=new must give the same list
         const uint8_t *px = g_cg.data(ctx);
         uint32_t sum = 2166136261u;
         for (size_t i = 0, n = px ? g_cg.stride(ctx) * g_cg.height(ctx) : 0; i < n; i++) sum = (sum ^ px[i]) * 16777619u;
         LOGI("png", "pixels %08x %s", sum, l->path);
     }
+    g_empty = NULL;
+    if (g_lent && g_cg.data(ctx) == g_lent) g_lent = NULL;
     if (l) forget(l);                          // only the first drawing after opening
+}
+
+// The game reads most sounds from the card the first time they are heard: a short stop at the first step, the first blow with an axe, the
+// first door. The small ones of every day (1 MB together) are read with the world instead. It keeps them, so once is enough.
+static void everyday_sounds(void) {
+    static const char *const names[] = { "place", "pathGood", "pathOK", "tap", "squeakUp", "squeakDown", "dig", "noPath", "craftWorkbench", "axe", "toolBreak", "pickaxe", "punchSmall", "snowDig", "snip", "tcMine", "fireShort", "paint",
+        "craftWood", "craftTool", "leaves", "doorOpen", "doorClose", "gateOpen", "gateClose", "punch", "logs", "womanOuch", "sword", "drink", "slowdown", "speedup" };
+    const uint64_t t0 = plat_us();
+    int have = 0;
+    for (unsigned i = 0; i < sizeof names / sizeof *names; i++) {
+        char file[32];
+        snprintf(file, sizeof file, "%s.wav", names[i]);
+        if (game_sound_ready(file)) have++;
+    }
+    LOGI("load", "%d everyday sounds read, %u ms", have, (unsigned)((plat_us() - t0) / 1000));
 }
 
 static void (*g_load_step)(void *, void *);
@@ -221,15 +272,15 @@ static void load_step(void *self, void *cmd) {                             // -[
     g_load_step(self, cmd);
     const unsigned ms = (unsigned)((plat_us() - t0) / 1000);
     if (ms > (plat_is_bench() ? 15 : 300)) LOGI("load", "step %d of loading the world: %u ms; of that %u for files, %u for shaders, %u for textures", step, ms, (unsigned)((waits(WAIT_FILES) - files) / 1000), (unsigned)((waits(WAIT_SHADERS) - shaders) / 1000), (unsigned)((waits(WAIT_TEXTURES) - textures) / 1000));
-    if (step == 6 && !sounds) { sounds = true; sounds_loaded(); }          // the fourth step loads them
+    if (step == 6 && !sounds) { sounds = true; sounds_loaded(); everyday_sounds(); }          // the fourth step loads them
 }
 
 void fast_png_setup(uintptr_t app) {
     uintptr_t open = app + 0x25fb7c, draw = (uintptr_t)so_symbol_any("CGContextDrawImage");
     void **const to[] = { (void **)&g_cg.data, (void **)&g_cg.width, (void **)&g_cg.height, (void **)&g_cg.stride, (void **)&g_cg.info, (void **)&g_cg.ctm, (void **)&g_cg.set_pixels,
-                          (void **)&g_cg.space, (void **)&g_cg.image, (void **)&g_cg.wrap, (void **)&g_cg.bytes, (void **)&g_cg.release, (void **)&g_cg.retain, (void **)&g_cg.by_free };
+                          (void **)&g_cg.space, (void **)&g_cg.image, (void **)&g_cg.wrap, (void **)&g_cg.bytes, (void **)&g_cg.release, (void **)&g_cg.retain, (void **)&g_cg.by_free, (void **)&g_cg.by_nobody };
     static const char *const name[] = { "CGBitmapContextGetData", "CGBitmapContextGetWidth", "CGBitmapContextGetHeight", "CGBitmapContextGetBytesPerRow", "CGBitmapContextGetBitmapInfo", "CGContextGetCTM",
-        "_ZN8SkBitmap9setPixelsEPvP12SkColorTable", "CGColorSpaceCreateDeviceRGB", "CGImageCreate", "CFDataCreateWithBytesNoCopy", "CFDataGetBytePtr", "CFRelease", "CFRetain", "kCFAllocatorMalloc" };
+        "_ZN8SkBitmap9setPixelsEPvP12SkColorTable", "CGColorSpaceCreateDeviceRGB", "CGImageCreate", "CFDataCreateWithBytesNoCopy", "CFDataGetBytePtr", "CFRelease", "CFRetain", "kCFAllocatorMalloc", "kCFAllocatorNull" };
     static const uint32_t open_code[2] = { 0xe92d4800u, 0xe1a0b00du }, draw_code[2] = { 0xe92d4830u, 0xe28db008u };
     static const uint32_t hold[2] = { 0xe5820008u /* str r0, [r2, #8] */, 0xe581001cu /* str r0, [r1, #0x1c] */ };
     uintptr_t make = (uintptr_t)so_symbol_any("_Z30_CGImageCreateWithNativeBitmapP8SkBitmapPK8__CFData");
@@ -237,6 +288,8 @@ void fast_png_setup(uintptr_t app) {
     for (size_t i = 0; i < sizeof to / sizeof to[0]; i++) if (!(*to[i] = so_symbol_any(name[i]))) { LOGW("png", "no %s", name[i]); ok = false; }
     if (!ok) { LOGW("png", "not the code expected; pictures load the slow way"); return; }
     if (*(const uint32_t *)(app + 0x55bac8) >> 16 == 0xe92d) g_load_step = (void (*)(void *, void *))so_hook_arm_keep(app + 0x55bac8, (void *)load_step);
+    uintptr_t clear = (uintptr_t)so_symbol_any("CGContextClearRect");
+    if (clear && !(clear & 3) && *(const uint32_t *)clear >> 16 == 0xe92d) *(void **)&g_clear = so_hook_arm_keep(clear, (void *)on_clear); else LOGW("png", "large pictures need twice the memory");
     g_draw = (void (*)(void *, uint32_t, uint32_t, uint32_t, uint32_t, void *))so_hook_arm_keep(draw, (void *)on_draw);
     g_open = (void *(*)(void *, void *, void *))so_hook_arm_keep(open, (void *)on_open);
 }

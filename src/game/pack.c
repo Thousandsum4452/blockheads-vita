@@ -51,6 +51,7 @@ static pthread_mutex_t g_am = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_more = PTHREAD_COND_INITIALIZER, g_less = PTHREAD_COND_INITIALIZER;
 static bool g_busy;
 static void *packer(void *arg) {
+    plat_helper_thread("packing");
     (void)arg;
     struct libdeflate_compressor *c = libdeflate_alloc_compressor(LEVEL);
     pthread_mutex_lock(&g_am);

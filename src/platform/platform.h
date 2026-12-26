@@ -23,6 +23,8 @@ uintptr_t plat_image_area(void);          // first address for libraries (they f
 
 // ---- folders and time ---------------------------------------------------------------------------
 const char *plat_data_dir(void);          // our folder: "ux0:data/blockheads" or the bench's folder
+int plat_battery(void);                    // percent that is left; 0: not known
+bool plat_charging(void);
 uint64_t plat_ms(void);                   // monotonic milliseconds
 uint64_t plat_us(void);                   // monotonic microseconds
 int64_t plat_realtime_us(void);           // wall clock, microseconds since 1970 (UTC)
@@ -32,6 +34,7 @@ bool plat_is_bench(void);
 
 // ---- system ----------------------------------------------------------------------------------------
 uint32_t plat_thread_id(void);
+void plat_helper_thread(const char *name);   // called by a thread that works in the background: whenever the game has something to do, the game goes first
 uint64_t plat_thread_ran_us(uint32_t id); // how long that thread has had a processor so far; 0: not known
 void plat_yield(void);                   // lets other threads run, for as short a time as possible
 void plat_random(void *buf, size_t n);    // unpredictable bytes

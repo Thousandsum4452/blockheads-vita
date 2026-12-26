@@ -1,134 +1,135 @@
-// See controls_screen.h. The colours and boxes follow the game's own windows.
+// See controls_screen.h. Two pages: what the sticks and buttons do, and everything about hints and touch. Painted by menu.c.
 #include "controls_screen.h"
 #include "backups_screen.h"
+#include "menu.h"
+#include "menus.h"
 #include "reader.h"
 #include "ui.h"
 #include "../audio/java_audio.h"
 #include "../core/log.h"
 #include "../game/controls.h"
-#include "../game/creative.h"
 #include "../game/game.h"
+#include "../game/scene.h"
+#include <math.h>
 #include <stdio.h>
+#include <string.h>
 
-// Two pages. BUTTONS: the sticks, their speed and what holding does on the left, the eight buttons on the right. OPTIONS: everything else, with a
-// few words about the selected one. Four buttons at the bottom.
-enum { ROW_DIR = 0, ROW_SPEED = DIR_COUNT, ROW_BACK, ROW_PAGE, ROW_HEADS, ROW_BUTTON, ROW_HINTS = ROW_BUTTON + PAD_BUTTONS, ROW_SEE, ROW_DRAW, ROW_TOUCHES, ROW_ARROWS, ROW_SOUND, ROW_PICTURE, ROW_REST, ROW_CREATIVE, ROW_RESET, ROW_INFO, ROW_OTHER, ROW_DONE, ROWS };
-typedef struct { float x, y, w, h; } Box;
-#define ROW_H 46.0f
-#define ROW_STEP 51.0f
-#define TOP 62.0f
-#define WHITE 0xffffffffu
-#define DIM 0xffb8c8e8u
-#define YELLOW 0xffffe680u
-static bool g_open, g_options;                   // g_options: on the second page
-static int g_row = ROW_BUTTON, g_pressed = -1, g_page = -1;                // g_pressed: the row a finger is on; g_page: of the info, -1 for none
-
-static int left_first(void) { return g_options ? ROW_HINTS : ROW_DIR; }
-static int left_rows(void) { return g_options ? ROW_RESET - ROW_HINTS : ROW_BUTTON; }
-static bool here_now(int row) { return row >= ROW_RESET || (row >= ROW_HINTS) == g_options; }
-static Box box(int row) {
-    if (row >= ROW_RESET) return (Box){ 24 + (float)(row - ROW_RESET) * 231, 484, 219, 48 };
-    if (row >= ROW_BUTTON && row < ROW_HINTS) return (Box){ 488, TOP + (float)(row - ROW_BUTTON) * ROW_STEP, 448, ROW_H };
-    if (g_options) return (Box){ 24, TOP + (float)(row - ROW_HINTS) * 42.0f, 448, 38 };
-    return (Box){ 24, TOP + (float)row * ROW_STEP, 448, ROW_H };
+// ---- the two pages --------------------------------------------------------------------------------------------------------------------
+enum { DONE = 1, STANDARD, HOW_TO, OTHER, SPEED, BACK, PAGE, HEADS, HINTS, SEE, DRAW, TOUCHES, INFO, ARROWS, SIDE, STORE, DIRS, BUTTONS = DIRS + DIR_COUNT };
+#define LEFT 48.0f
+#define RIGHT 492.0f
+#define VALUE_W 250.0f
+#define ROW_H 42.0f
+#define ROW_Y(i) (70.0f + (float)(i) * 46.0f)
+#define SMALL 20.0f
+static Item row(float x, int i, ItemKind kind, int id, const char *label) { return (Item){ .kind = kind, .id = id, .x = x + 428 - VALUE_W - 4, .y = ROW_Y(i), .w = VALUE_W, .h = ROW_H, .label = label, .label_x = x, .size = SMALL }; }
+static int bottom(Item *to, const char *other) {
+    static const char *const words[4] = { "STANDARD", "HOW TO PLAY", NULL, "DONE" };
+    static const int ids[4] = { STANDARD, HOW_TO, OTHER, DONE };
+    for (int i = 0; i < 4; i++) to[i] = (Item){ .kind = ITEM_BUTTON, .id = ids[i], .x = 44 + (float)i * 219, .y = 458, .w = 213, .h = 56, .text = words[i] ? words[i] : other, .size = 23, .color = i == 3 ? SKIN_GREEN : SKIN_BLUE };
+    return 4;
 }
-static void show(int row, const char **name, const char **value) {
-    if (row < DIR_COUNT) { *name = layout_dir_name(row); *value = layout_move_text(g_layout.dir[row]); }
-    else if (row == ROW_SPEED) {
-        static char t[8];
-        snprintf(t, sizeof t, "%d", g_layout.speed);
-        *name = "Stick speed"; *value = t; }
-    else if (row == ROW_BACK) { *name = "Camera returns"; *value = layout_back_text(g_layout.back); }
-    else if (row == ROW_PAGE) {
-        static char t[40];
-        int b = 0;
-        while (b < PAD_BUTTONS && g_layout.button[b] != ACT_ITEM_OPEN) b++;
-        snprintf(t, sizeof t, "Hold %s", b < PAD_BUTTONS ? layout_button_name(b) : "inventory");
-        *name = t; *value = layout_page_text(g_layout.page); }
-    else if (row == ROW_HEADS) { *name = "Other character"; *value = layout_heads_text(g_layout.heads); }
-    else if (row == ROW_ARROWS) { *name = "Screen arrows"; *value = layout_arrows_text(g_layout.arrows); }
-    else if (row == ROW_HINTS) { *name = "Button hints"; *value = layout_hints_text(g_layout.hints); }
-    else if (row == ROW_SEE) { *name = "Transparency"; *value = layout_see_text(g_layout.see); }
-    else if (row == ROW_DRAW) { *name = "Baskets, L / R"; *value = layout_draw_text(g_layout.draw); }
-    else if (row == ROW_TOUCHES) { *name = "Touch buttons"; *value = layout_touches_text(g_layout.touches); }
-    else if (row == ROW_SOUND) { *name = "Sound"; *value = layout_loud_text(g_layout.loud); }
-    else if (row == ROW_PICTURE) { *name = "Picture"; *value = layout_picture_text(g_layout.picture); }
-    else if (row == ROW_REST) { *name = "Pause when idle"; *value = layout_rest_text(g_layout.rest); }
-    else if (row == ROW_CREATIVE) { *name = "Creative mode"; *value = creative_world() ? "On in this world" : "Off"; }
-    else { *name = layout_button_name(row - ROW_BUTTON); *value = layout_action_text(g_layout.button[row - ROW_BUTTON]); }
+static int buttons_items(Item *to) {
+    static const int dirs[DIR_COUNT] = { UI_LSTICK, UI_RSTICK, UI_DPAD };
+    static const char *const back[] = { "WALKING", "AT ONCE" };
+    static char speed[4];
+    int n = 0, b = 0;
+    (void)dirs;
+    for (int i = 0; i < DIR_COUNT; i++) { to[n] = row(LEFT, i, ITEM_VALUE, DIRS + i, layout_dir_name(i)); to[n++].text = layout_move_text(g_layout.dir[i]); }
+    snprintf(speed, sizeof speed, "%d", g_layout.speed);
+    to[n] = row(LEFT, 3, ITEM_SLIDER, SPEED, "STICK SPEED"); to[n].x += 14; to[n].w = VALUE_W - 66; to[n].marks = SPEED_MOST - SPEED_LEAST; to[n].text = speed; to[n++].at = (float)(g_layout.speed - SPEED_LEAST) / (SPEED_MOST - SPEED_LEAST);
+    to[n] = row(LEFT, 4, ITEM_PARTS, BACK, "CAMERA BACK"); to[n].names = back; to[n].parts = 2; to[n++].on = g_layout.back;
+    while (b < PAD_BUTTONS && g_layout.button[b] != ACT_ITEM_OPEN) b++;
+    to[n] = row(LEFT, 5, ITEM_VALUE, PAGE, "HOLD"); to[n].sign = b < PAD_BUTTONS ? 1 + b : 0; to[n++].text = layout_page_text(g_layout.page);
+    to[n] = row(LEFT, 6, ITEM_VALUE, HEADS, "HOLD L / R"); to[n++].text = layout_heads_text(g_layout.heads);
+    for (int i = 0; i < PAD_BUTTONS; i++) { to[n] = row(RIGHT, i, ITEM_VALUE, BUTTONS + i, NULL); to[n].label_x = RIGHT + 4; to[n].sign = 1 + i; to[n++].text = layout_action_text(g_layout.button[i]); }
+    return n + bottom(to + n, "OPTIONS");
 }
-static const char *about(int row) {
-    switch (row) {
-    case ROW_HINTS: return "The line at the bottom of the screen that says what each button does right now. Turn it off when you know them all.";
-    case ROW_SEE: return "How well you can see the world through the button hints. Normal: through all of it. A lot: even more. Background only: the signs and words stay white. Off: not at all.";
-    case ROW_DRAW: return "What L and R take out of a basket. The gold slot, right beside the basket, is for what you use most: they only stop there. Or they go through every slot.";
-    case ROW_TOUCHES: return "Extra buttons in the game's menus, for playing with touch only: SAVE & QUIT in the pause menu, STORE ALL at a chest, THROW AWAY after you tap the hand. Off: the menus are as they were.";
-    case ROW_ARROWS: return "The big arrows for walking by touch. \"When touching\" shows them only after you touch the screen. If \"Blockhead D-pad\" is off in the game's own options, they never come.";
-    case ROW_SOUND: return "How loud the game is. Louder is the loudest, but may sound a little rough.";
-    case ROW_PICTURE: return "Auto makes the picture a little less sharp when a world is too heavy, and sharp again when it is not.";
-    case ROW_REST: return "The game goes to the pause menu by itself when you do nothing for this long. In the chest with all items it never does.";
-    case ROW_CREATIVE: return "Only for this world. The inventory button opens a chest with every item of the game. No hunger, tiredness or damage, tools stay whole, and digging takes no time. When you turn it on, a backup of the world is made first.";
-    default: return "Choose an option to read what it does.";
+static void *defaults(void) { static void *c; if (!c) c = objc_class("NSUserDefaults"); return c ? SEND(c, "standardUserDefaults") : NULL; }
+static bool kept(const char *key) { void *k = objc_text(key), *d = defaults(); const bool is = d && YES(d, "boolForKey:", k); SEND(k, "release"); return is; }
+static void keep(const char *key, bool is) { void *k = objc_text(key), *d = defaults(); if (d) SEND(d, "setBool:forKey:", is, k); SEND(k, "release"); }
+static void *arrows(void) { void *w = controls_world(), *ui = w ? SEND(w, "uiManager") : NULL; return ui ? SEND(ui, "dpad") : NULL; }
+static bool side(void) { void *a = arrows(); return a ? YES(a, "rightSide") : kept("dpadRightSide"); }
+static int options_items(Item *to) {
+    static const char *const hints[] = { "ON", "AUTO", "OFF" }, *const draw[] = { "GOLD", "ALL" }, *const shown[] = { "AUTO", "ON", "OFF" }, *const sides[] = { "LEFT", "RIGHT" }, *const store[] = { "ALL", "SAME ITEMS" };
+    int n = 0;
+    to[n] = row(LEFT, 0, ITEM_PARTS, HINTS, "BUTTON HINTS"); to[n].names = hints; to[n].parts = 3; to[n++].on = g_layout.hints;
+    to[n] = row(LEFT, 1, ITEM_VALUE, SEE, "TRANSPARENCY"); to[n++].text = layout_see_text(g_layout.see);
+    to[n] = row(LEFT, 2, ITEM_PARTS, DRAW, "BASKETS, L / R"); to[n].names = draw; to[n].parts = 2; to[n++].on = g_layout.draw;
+    to[n] = row(LEFT, 3, ITEM_PARTS, STORE, "STORE ALL"); to[n].names = store; to[n].parts = 2; to[n++].on = g_layout.store;
+    to[n] = row(LEFT, 4, ITEM_SWITCH, TOUCHES, "TOUCH BUTTONS"); to[n].x += VALUE_W - 2 * ROW_H; to[n].w = 2 * ROW_H; to[n++].on = g_layout.touches == TOUCHES_ON;
+    to[n] = row(LEFT, 5, ITEM_VALUE, INFO, "INFO LINE"); to[n++].text = layout_info_text(g_layout.info);
+    to[n] = row(RIGHT, 1, ITEM_PARTS, ARROWS, "SCREEN D-PAD"); to[n].names = shown; to[n].parts = 3; to[n++].on = g_layout.arrows;
+    to[n] = row(RIGHT, 2, ITEM_PARTS, SIDE, "D-PAD SIDE"); to[n].names = sides; to[n].parts = 2; to[n++].on = side();
+    return n + bottom(to + n, "BUTTONS");
+}
+static const char *about(int id) {
+    switch (id) {
+    case HINTS: return "THE LINE AT THE BOTTOM THAT SAYS WHAT EACH BUTTON DOES. AUTO: IT GOES AWAY AFTER A MOMENT, AND COMES BACK WHEN SOMETHING CHANGES.";
+    case SEE: return "HOW WELL YOU SEE THE WORLD THROUGH THE BUTTON HINTS. BACKGROUND: THE SIGNS AND WORDS STAY WHITE.";
+    case DRAW: return "WHAT L AND R TAKE OUT OF A BASKET. GOLD: ONLY WHAT IS IN THE GOLD SLOT BESIDE IT. ALL: EVERY SLOT.";
+    case STORE: return "WHAT STORE ALL PUTS INTO A CHEST OUT OF YOUR BASKETS. SAME ITEMS: ONLY WHAT THE CHEST ALREADY HAS SOME OF.";
+    case TOUCHES: return "EXTRA BUTTONS FOR PLAYING WITH TOUCH ONLY: SAVE & QUIT, STORE ALL, THROW AWAY.";
+    case INFO: return "A SMALL LINE AT THE TOP: THE CLOCK AND THE BATTERY, WHERE YOU ARE, OR THE PICTURES A SECOND.";
+    case ARROWS: return "THE BIG ARROWS FOR WALKING BY TOUCH. AUTO SHOWS THEM ONLY AFTER YOU TOUCH THE SCREEN. OFF: NEVER.";
+    case SIDE: return "WHERE THOSE ARROWS ARE.";
+    default: return "CHOOSE SOMETHING TO READ WHAT IT DOES.";
     }
 }
-static void turn(uint8_t *v, int step, int n) { *v = (uint8_t)((*v + step + n) % n); }
-// The slider: 10 places on a line, for a finger as well.
-static Box track(void) { Box b = box(ROW_SPEED); return (Box){ b.x + 184, b.y + b.h / 2 - 4, 196, 8 }; }
-static void set_speed(int v) {
-    v = v < SPEED_LEAST ? SPEED_LEAST : v > SPEED_MOST ? SPEED_MOST : v;
-    if (v != g_layout.speed) { g_layout.speed = (uint8_t)v; ui_changed(); }
+static void options_paint(bool over) {
+    if (!over) return;
+    skin_text(RIGHT + 212, ROW_Y(0) + 22, "FROM THE GAME", SMALL, 1, SKIN_YELLOW);
+    skin_lines(480, 368, 780, about(menu_selected()), 18, 25, 1, SKIN_WHITE, true);
 }
-static bool slide(float x, float y, bool started) {                        // started: the finger went down on it, and may leave it now
-    Box b = box(ROW_SPEED), t = track();
-    if (g_options || (!started && (x < t.x - 24 || x > b.x + b.w || y < b.y - 2 || y > b.y + b.h + 2))) return false;
-    set_speed(SPEED_LEAST + (int)((x - t.x) / t.w * (float)(SPEED_MOST - SPEED_LEAST) + 0.5f));
-    return true;
+static void change(int id, int step);
+static void other_page(int step);
+static const Menu g_page_buttons = { .title = "PAUSED - CONTROLS", .x = 28, .w = 904, .items = buttons_items, .act = change, .columns = true, .turn = other_page, .first = DIRS };
+static const Menu g_page_options = { .title = "PAUSED - CONTROLS", .x = 28, .w = 904, .items = options_items, .act = change, .paint = options_paint, .columns = true, .turn = other_page, .first = HINTS };
+static void other_page(int step) {
+    (void)step;
+    const bool was = menu_now() == &g_page_options;
+    const int at = menu_selected();
+    menu_back();
+    menu_show(was ? &g_page_buttons : &g_page_options);
+    if (at <= OTHER) menu_select(at);
 }
-static void close_screen(void) { g_open = false; g_page = -1; layout_save(); ui_changed(); LOGI("controls", "layout saved"); }
-static void other_page(void) { g_options = !g_options; if (g_row < ROW_RESET) g_row = g_options ? ROW_HINTS : ROW_BUTTON; ui_changed(); }
-static void change(int row, int step) {
-    if (row == ROW_DONE) { if (step > 0) close_screen(); return; }
-    if (row == ROW_INFO) { if (step > 0) g_page = 0; }
-    else if (row == ROW_OTHER) { if (step > 0) other_page(); }
-    else if (row == ROW_RESET) { if (step > 0) { layout_default(); audio_loudness(g_layout.loud); } }
-    else if (row < DIR_COUNT) turn(&g_layout.dir[row], step, MOVE_COUNT);
-    else if (row == ROW_SPEED) { set_speed(g_layout.speed + step); return; }
-    else if (row == ROW_BACK) turn(&g_layout.back, step, BACK_COUNT);
-    else if (row == ROW_PAGE) turn(&g_layout.page, step, PAGE_COUNT);
-    else if (row == ROW_HEADS) turn(&g_layout.heads, step, HEADS_COUNT);
-    else if (row == ROW_ARROWS) turn(&g_layout.arrows, step, ARROWS_COUNT);
-    else if (row == ROW_HINTS) turn(&g_layout.hints, step, HINTS_COUNT);
-    else if (row == ROW_SEE) turn(&g_layout.see, step, SEE_COUNT);
-    else if (row == ROW_DRAW) turn(&g_layout.draw, step, DRAW_COUNT);
-    else if (row == ROW_TOUCHES) turn(&g_layout.touches, step, TOUCHES_COUNT);
-    else if (row == ROW_SOUND) { turn(&g_layout.loud, step, LOUD_COUNT); audio_loudness(g_layout.loud); }
-    else if (row == ROW_PICTURE) turn(&g_layout.picture, step, PICTURE_COUNT);
-    else if (row == ROW_REST) turn(&g_layout.rest, step, REST_COUNT);
-    else if (row == ROW_CREATIVE) creative_switch();
-    else turn(&g_layout.button[row - ROW_BUTTON], step, ACT_COUNT);
-    ui_changed();
+static void info_show(void);
+static void turn(uint8_t *v, int step, int n) { *v = (uint8_t)(step >= STEP_PART ? step - STEP_PART : (*v + step + n) % n); }
+static void arrows_told(void) {                  // the game has a switch of its own for them, which its menu no longer shows
+    void *w = controls_world();
+    if (w) SEND(w, "setDpadDirectControlDisabled:", g_layout.arrows == ARROWS_HIDDEN); else keep("dpadDirectControlDisabled", g_layout.arrows == ARROWS_HIDDEN);
 }
-
-void controls_screen_show(void) { g_open = true; g_options = false; g_row = ROW_BUTTON; g_pressed = g_page = -1; ui_changed(); LOGI("controls", "controls screen"); }
-bool controls_screen_open(void) { return g_open || reader_open() || backups_open(); }        // the help pages (reader.c) are shown the same way
-
-static int beside(int row, int dx, int dy) {     // the row the cursor goes to
-    const int first = left_first(), rows = left_rows();
-    if (row >= ROW_RESET) {
-        if (dx) return ROW_RESET + (row - ROW_RESET + dx + ROWS - ROW_RESET) % (ROWS - ROW_RESET);
-        bool right = row >= ROW_OTHER && !g_options;
-        return right ? (dy > 0 ? ROW_BUTTON : ROW_HINTS - 1) : (dy > 0 ? first : first + rows - 1);
+static void change(int id, int step) {
+    if (id == DONE) { menu_back(); return; }
+    if (id == HOW_TO) { info_show(); return; }
+    if (id == OTHER) { other_page(1); return; }
+    if (id == STANDARD) {                        // what is not on these pages stays
+        const Layout was = g_layout;
+        layout_default();
+        g_layout.loud = was.loud; g_layout.picture = was.picture; g_layout.rest = was.rest; g_layout.fps = was.fps; g_layout.battery = was.battery; g_layout.nohud = was.nohud; g_layout.film = was.film;
+        g_layout.crystals = was.crystals;
+        arrows_told();
     }
-    bool left = row < ROW_BUTTON || row >= ROW_HINTS;
-    int i = left ? row - first : row - ROW_BUTTON, n = left ? rows : PAD_BUTTONS;
-    if (dx) return g_options ? row : left ? ROW_BUTTON + i : first + (i < rows ? i : rows - 1);
-    i += dy;
-    if (i < 0 || i >= n) return left ? ROW_RESET : ROW_DONE;
-    return left ? first + i : ROW_BUTTON + i;
+    else if (id >= BUTTONS) turn(&g_layout.button[id - BUTTONS], step, ACT_COUNT);
+    else if (id >= DIRS) turn(&g_layout.dir[id - DIRS], step, MOVE_COUNT);
+    else if (id == SPEED) g_layout.speed = (uint8_t)(SPEED_LEAST + (int)lroundf((float)(step - STEP_SLIDE) / 1000 * (SPEED_MOST - SPEED_LEAST)));
+    else if (id == BACK) turn(&g_layout.back, step, BACK_COUNT);
+    else if (id == PAGE) turn(&g_layout.page, step, PAGE_COUNT);
+    else if (id == HEADS) turn(&g_layout.heads, step, HEADS_COUNT);
+    else if (id == HINTS) turn(&g_layout.hints, step, HINTS_COUNT);
+    else if (id == SEE) turn(&g_layout.see, step, SEE_COUNT);
+    else if (id == DRAW) turn(&g_layout.draw, step, DRAW_COUNT);
+    else if (id == STORE) turn(&g_layout.store, step, STORE_COUNT);
+    else if (id == TOUCHES) turn(&g_layout.touches, 1, TOUCHES_COUNT);
+    else if (id == INFO) turn(&g_layout.info, step, INFO_COUNT);
+    else if (id == ARROWS) { turn(&g_layout.arrows, step, ARROWS_COUNT); arrows_told(); }
+    else if (id == SIDE) { void *a = arrows(); const bool r = step == STEP_PART + 1; if (a) SEND(a, "setRightSide:", r); keep("dpadRightSide", r); }
+    layout_save();
 }
+void menus_controls(void) { menu_show(&g_page_buttons); }
 
 // ---- the info: what the buttons do, in words -------------------------------------------------------------------------------
-#define PAGES 7
+#define PAGES 8
 typedef struct { int sign[4]; const char *text; int lines; } Line;         // signs: 1 + PAD_... or UI_...; 0 ends them
 #define S(b) (1 + (b))
 static int sign_of(Action a) { for (int i = 0; i < PAD_BUTTONS; i++) if (g_layout.button[i] == a) return S(i); return 0; }
@@ -155,16 +156,17 @@ static int page_lines(int page, const char **title, Line *l) {
         SAY("Inventory", 1, sign_of(ACT_ITEM_OPEN));
         SAY("Zoom, out to the map and back", 1, sign_of(ACT_ZOOM));
         SAY("Pause menu", 1, sign_of(ACT_PAUSE));
+        for (int i = 0, all = n; i < all; i++) { if (!i) n = 0; if (l[i].sign[0]) l[n++] = l[i]; }        // what no button is set to is left out
         break;
     case 1:
         *title = "YOUR CHARACTERS";
-        if (g_layout.page == PAGE_HOLD) SAY("Hold it: his page. There he can sleep, you see his needs, change his name or get a workbench. The ring fills up while you hold.", 2, sign_of(ACT_ITEM_OPEN));
+        if (g_layout.page == PAGE_HOLD && sign_of(ACT_ITEM_OPEN)) SAY("Hold it: the player menu. There he can sleep, you see his needs, change his name or get a workbench. The ring fills up while you hold.", 2, sign_of(ACT_ITEM_OPEN));
         if (g_layout.heads == HEADS_HOLD || g_layout.heads == HEADS_BOTH) SAY("Hold one of them: go to your previous or next Blockhead.", 1, sign_of(ACT_ITEM_PREV), sign_of(ACT_ITEM_NEXT));
-        if (g_layout.heads == HEADS_ON_PAGE || g_layout.heads == HEADS_BOTH) SAY("On his page: the page of your previous or next Blockhead.", 1, S(PAD_L), S(PAD_R));
-        SAY("Close his page", 1, S(PAD_CIRCLE));
-        SAY("Another way: open the inventory, press L, choose one with X. X again: his page.", 1, 0);
+        if (g_layout.heads == HEADS_ON_PAGE || g_layout.heads == HEADS_BOTH) SAY("In the player menu: your previous or next Blockhead.", 1, S(PAD_L), S(PAD_R));
+        SAY("Close the player menu", 1, S(PAD_CIRCLE));
+        SAY("Another way: open the inventory, press L, choose one with X. X again: the player menu.", 1, 0);
         SAY("PLAYING WITH TOUCH ONLY", 1, 0);
-        SAY("Tap a square to walk there, dig it or place something. Tap his picture on the left for his page.", 2, 0);
+        SAY("Tap a square to walk there, dig it or place something. Tap his picture on the left for the player menu.", 2, 0);
         SAY("Two fingers: zoom, out to the map. Drag an item onto another one: they change places.", 1, 0);
         if (g_layout.touches == TOUCHES_ON) SAY("Throw away: tap the hand, THROW AWAY, then each item, then DONE. An open chest has STORE ALL. SAVE & QUIT is in the pause menu.", 2, 0);
         break;
@@ -194,21 +196,30 @@ static int page_lines(int page, const char **title, Line *l) {
         break;
     case 4:
         *title = "CREATIVE MODE, BACKUPS AND TIME";
-        SAY("Creative mode is an option of each world: Controls, Options, Creative mode. The inventory button then opens a chest with every item.", 2, sign_of(ACT_ITEM_OPEN));
+        SAY("Creative mode is an option of each world: Options, Cheats. The inventory button then opens a chest with every item.", 2, sign_of(ACT_ITEM_OPEN));
         SAY("In that chest: take one.", 1, S(PAD_CROSS));
         SAY("A full stack, straight to your own bar on the right.", 1, S(PAD_TRIANGLE));
         SAY("The next kind: blocks, workbenches, tools, food and so on.", 1, S(PAD_L), S(PAD_R));
+        SAY("Search: type a part of a name, such as BRICK.", 1, S(PAD_SELECT));
         SAY("To your own things beside it and back. Or just walk over with the D-pad.", 1, S(PAD_SQUARE));
         SAY("Too much of something? Take it with X, go over to the chest with it and press X again. It is gone then.", 2, S(PAD_CROSS));
         SAY("Playing with touch: tap the hand to open it, and tap the hand again to close everything.", 1, 0);
-        SAY("Backups: in the menu every world has a BACKUP button. Make one there, or put one back. It comes back as a world of its own, so nothing is lost.", 2, 0);
+        SAY("Backups: in the menu every world has a BACKUP button. Make one there, or go back to one. How the world is now is saved first, so nothing is lost.", 2, 0);
         SAY("Time: your Blockheads go on sleeping and working while the game is closed or the Vita sleeps, for up to a day. When you come back you read what they did.", 2, 0);
         break;
     case 6:
+        *title = "FILMING, TIME AND WEATHER";
+        SAY("Hold SELECT and press START: everything on the screen is hidden, or comes back. The same as NO HUD in the video options.", 2, S(PAD_SELECT), S(PAD_START));
+        SAY("Hold SELECT and press Triangle: the film camera. It goes slowly and evenly, and stays where you leave it.", 2, S(PAD_SELECT), S(PAD_TRIANGLE));
+        SAY("With no HUD a tap in the top left corner still pauses.", 1, 0);
+        SAY("Options, Cheats, Time & weather: choose morning, noon, evening or night, and clear, rain or heavy rain. LOCK keeps it like that in this world.", 2, 0);
+        SAY("Time-lapse: a whole day in 20 seconds. Only the light changes, so nothing grows faster.", 1, 0);
+        break;
+    case 7:
         *title = "CREDITS";
         SAY("The Blockheads: David Frampton, Majic Jungle Software. For Android: Noodlecake Studios.", 2, 0);
         SAY("Blockheads Vita: Thousandsum4452, with a lot of help from AI.", 1, 0);
-        SAY("Artist and contributor: Clammy_VI", 1, 0);
+        SAY("Artist: Clammy_VI", 1, 0);
         SAY("vitaGL and vitaShaRK: Rinnegatamante. kubridge and SceShaccCgExt: bythos14.", 1, 0);
         SAY("reviveheads: Harkavya. taiHEN: yifanlu. VitaShell: TheFloW. And the VitaSDK team.", 1, 0);
         SAY("Also in here: FFmpeg, FreeType, libpng, zlib and libdeflate.", 1, 0);
@@ -223,129 +234,49 @@ static int page_lines(int page, const char **title, Line *l) {
         SAY("5. The right tool is faster: spade for dirt, pickaxe for stone and ore, machete for sticks and plants.", 2, 0);
         SAY("6. A basket holds four stacks in one slot. The craft bench makes it.", 1, 0);
         SAY("7. A campfire gives light and warmth at night. Keep it away from wood and trees.", 1, 0);
-        SAY("8. Tired? Hold the inventory button: he can sleep on his page.", 1, 0);
+        SAY("8. Tired? Hold the inventory button: he can sleep in the player menu.", 1, 0);
         break;
     }
     return n;
 }
-static void paint_page(void) {
+static int g_page;
+enum { P_BACK = 1, P_LAST, P_NEXT };
+static int info_items(Item *to) {
+    static const char *const words[3] = { "<- PAGE", "BACK", "PAGE ->" };
+    static const int ids[3] = { P_LAST, P_BACK, P_NEXT };
+    for (int i = 0; i < 3; i++) to[i] = (Item){ .kind = ITEM_BUTTON, .id = ids[i], .x = 44 + (float)i * 292, .y = 466, .w = 286, .h = 50, .text = words[i], .size = 23, .color = i == 1 ? SKIN_GREEN : SKIN_BLUE };
+    return 3;
+}
+static void info_turn(int step) { g_page = (g_page + step + PAGES) % PAGES; ui_changed(); }
+static void info_act(int id, int step) { (void)step; if (id == P_BACK) menu_back(); else info_turn(id == P_NEXT ? 1 : -1); }
+static void info_paint(bool over) {
     Line l[16];
     const char *title;
-    int n = page_lines(g_page, &title, l);
-    char count[16] = { (char)('1' + g_page), ' ', '/', ' ', '0' + PAGES, 0 };
-    float y = 58, all = 0;
-    for (int i = 0; i < n; i++) all += l[i].lines > 1 ? 58 : 40;
-    const float room = 436 - 2 * (float)n, tight = all > room ? room / all : 1;                          // so that a long page ends above the button
-    ui_box(0, 0, 960, 544, 0xff0a1238u);
-    ui_box(0, 0, 960, 46, 0xff14205au);
-    ui_text(0, 0, 960, 46, title, 28, 1, WHITE);
-    ui_text(840, 0, 100, 46, count, 20, 2, DIM);
+    char head[64];
+    if (over) return;
+    const int n = page_lines(g_page, &title, l);
+    snprintf(head, sizeof head, "%s  %d / %d", title, g_page + 1, PAGES);
+    skin_window(28, 15, 904, 514, head);
+    float room = 394, all = 0;
+    int rows[16];
+    for (int i = 0; i < n; i++) { rows[i] = skin_lines(0, 0, l[i].sign[0] ? 700 : 856, l[i].text, 17, 21, 0, 0, false); all += (float)rows[i] * 21; }
+    float gap = n ? (room - all) / (float)n : 0, y = 66;
+    if (gap > 20) gap = 20;
     for (int i = 0; i < n; i++) {
-        const float h = (l[i].lines > 1 ? 58 : 40) * tight;
-        float x = 28;
-        bool alone = !l[i].sign[0];
-        for (int k = 0; k < 4 && l[i].sign[k]; k++) { ui_button(l[i].sign[k] - 1, x, y + (h - 30) / 2, 30); x += ui_button_width(l[i].sign[k] - 1, 30) + 6; }
-        ui_text(alone ? 28 : 176, y, alone ? 904 : 760, h, l[i].text, 19, 0, alone && g_page < 4 ? YELLOW : WHITE);
-        y += h + 2;
+        const float h = (float)rows[i] * 21 + gap;
+        float x = 48;
+        const bool alone_ = !l[i].sign[0];
+        for (int k = 0; k < 4 && l[i].sign[k]; k++) x += skin_sign(l[i].sign[k] - 1, x, y + (h - 28) / 2, 28) + 6;
+        skin_lines(alone_ ? 48 : 206, y + gap / 2 + 10, alone_ ? 856 : 700, l[i].text, 17, 21, 0, alone_ && g_page < 4 ? SKIN_YELLOW : SKIN_WHITE, true);
+        y += h;
     }
-    ui_button(PAD_L, 300, 503, 28); ui_button(PAD_R, 334, 503, 28);
-    ui_text(370, 501, 120, 32, "Next page", 18, 0, DIM);
-    ui_button(PAD_CIRCLE, 520, 503, 28);
-    ui_text(554, 501, 120, 32, "Back", 18, 0, DIM);
 }
-static void turn_page(int step) { g_page = (g_page + step + PAGES) % PAGES; ui_changed(); }
+static const Menu g_info = { .items = info_items, .act = info_act, .paint = info_paint, .columns = true, .turn = info_turn, .first = P_NEXT };
+static void info_show(void) { g_page = 0; menu_show(&g_info); }
 
-// ---- input ----------------------------------------------------------------------------------------------------------------------
-void controls_screen_buttons(uint32_t pressed, uint32_t held, float dt) {
-    if (backups_open()) { backups_buttons(pressed, held, dt); return; }
-    if (reader_open()) { reader_buttons(pressed, held, dt); return; }
-    static float wait;
-    static uint32_t were;
-    const uint32_t arrows = 1u << PAD_UP | 1u << PAD_DOWN | 1u << PAD_LEFT | 1u << PAD_RIGHT;
-    uint32_t go = pressed & arrows;
-    if (go || (held & arrows) != were) wait = 0.35f;
-    else if ((held & arrows) && (wait -= dt) <= 0) { go = held & arrows; wait = 0.12f; }
-    were = held & arrows;
-    int dx = (go >> PAD_RIGHT & 1) - (go >> PAD_LEFT & 1), dy = (go >> PAD_DOWN & 1) - (go >> PAD_UP & 1);
-    if (g_page >= 0) {
-        dx += (pressed >> PAD_R & 1) - (pressed >> PAD_L & 1) + (pressed >> PAD_CROSS & 1);
-        if (pressed & (1u << PAD_CIRCLE | 1u << PAD_START)) { g_page = -1; ui_changed(); }
-        else if (dx) turn_page(dx > 0 ? 1 : -1);
-        return;
-    }
-    if ((pressed >> PAD_L | pressed >> PAD_R) & 1) { other_page(); return; }
-    if (dx && !dy && g_row == ROW_SPEED) set_speed(g_layout.speed + dx);         // left and right move the slider
-    else if (dx || dy) { g_row = beside(g_row, dy ? 0 : dx, dy); ui_changed(); }
-    // On this screen the buttons always mean the same, whatever has been chosen.
-    if (pressed >> PAD_CROSS & 1) change(g_row, 1);
-    else if (pressed >> PAD_SQUARE & 1) change(g_row, -1);
-    else if (pressed & (1u << PAD_CIRCLE | 1u << PAD_START)) close_screen();
-}
-void controls_screen_touch(int kind, float x, float y) {
-    if (backups_open()) { backups_touch(kind, x, y); return; }
-    if (reader_open()) { reader_touch(kind, x, y); return; }
-    if (g_page >= 0) {                           // the middle at the bottom goes back, the rest turns the page
-        if (kind != TOUCH_UP) return;
-        if (y > 490 && x > 500 && x < 680) { g_page = -1; ui_changed(); } else turn_page(x < 320 ? -1 : 1);
-        return;
-    }
-    static bool sliding;
-    if (kind == TOUCH_DOWN && slide(x, y, false)) { sliding = true; g_pressed = -1; g_row = ROW_SPEED; ui_changed(); return; }
-    if (sliding) { if (kind == TOUCH_MOVE) slide(x, y, true); else if (kind != TOUCH_DOWN) sliding = false; return; }
-    int hit = -1;
-    for (int i = 0; i < ROWS; i++) { Box b = box(i); if (here_now(i) && x >= b.x && x < b.x + b.w && y >= b.y - 2 && y < b.y + b.h + 2) hit = i; }
-    if (kind == TOUCH_DOWN) { g_pressed = hit; if (hit >= 0) { g_row = hit; ui_changed(); } return; }
-    if (kind != TOUCH_UP) { if (kind == TOUCH_CANCEL) g_pressed = -1; return; }
-    if (hit >= 0 && hit == g_pressed && hit != ROW_SPEED) { Box b = box(hit); change(hit, hit < ROW_RESET && x < b.x + 216 && x > b.x + 150 ? -1 : 1); }
-    g_pressed = -1;
-}
-
-void controls_screen_paint(void) {
-    if (backups_open()) { backups_paint(); return; }
-    if (reader_open()) { reader_paint(); return; }
-    if (g_page >= 0) { paint_page(); return; }
-    ui_box(0, 0, 960, 544, 0xff0a1238u);
-    ui_box(0, 0, 960, 46, 0xff14205au);
-    ui_text(0, 0, 960, 46, g_options ? "OPTIONS" : "CONTROLS", 28, 1, WHITE);
-    ui_button(PAD_L, 24, 9, 28); ui_button(PAD_R, 58, 9, 28);
-    ui_text(94, 0, 200, 46, g_options ? "Buttons" : "Options", 17, 0, DIM);
-    for (int i = 0; i < ROWS; i++) {
-        static const int dirs[DIR_COUNT] = { UI_LSTICK, UI_RSTICK, UI_DPAD };
-        if (!here_now(i)) continue;
-        Box b = box(i);
-        bool here = i == g_row;
-        if (here) ui_box(b.x - 3, b.y - 3, b.w + 6, b.h + 6, WHITE);
-        if (i >= ROW_RESET) {
-            const char *const words[4] = { "Back to standard", "Info: how to play", g_options ? "Buttons" : "Options", "Done" };
-            static const uint32_t color[4] = { 0xff2c56a8u, 0xff2c56a8u, 0xff2c56a8u, 0xff1c7a24u };
-            ui_box(b.x, b.y, b.w, b.h, color[i - ROW_RESET]);
-            ui_text(b.x, b.y, b.w, b.h, words[i - ROW_RESET], 21, 1, WHITE);
-            continue;
-        }
-        const char *name, *value;
-        show(i, &name, &value);
-        ui_box(b.x, b.y, b.w, b.h, here ? 0xff2c56a8u : 0xff1a2c6cu);
-        bool button = i >= ROW_BUTTON && i < ROW_HINTS;
-        int sign = i < DIR_COUNT ? dirs[i] : button ? i - ROW_BUTTON : -1;
-        bool word = sign == PAD_START || sign == PAD_SELECT || sign == PAD_L || sign == PAD_R;                 // the sign says it already
-        if (sign >= 0) ui_button(sign, b.x + 10, b.y + 9, 28);
-        if (!word) ui_text(b.x + (sign >= 0 ? 48 : 12), b.y, 150, b.h, name, 17, 0, WHITE);
-        if (i == ROW_SPEED) {
-            Box t = track();
-            float at = t.w * (float)(g_layout.speed - SPEED_LEAST) / (float)(SPEED_MOST - SPEED_LEAST);
-            ui_box(t.x, t.y, t.w, t.h, 0xff0a1238u);
-            ui_box(t.x, t.y, at, t.h, YELLOW);
-            ui_box(t.x + at - 7, t.y - 10, 14, t.h + 20, WHITE);
-            ui_text(b.x + b.w - 52, b.y, 42, b.h, value, 21, 1, YELLOW);
-            continue;
-        }
-        ui_text(b.x + 172, b.y, 30, b.h, "<", 24, 1, DIM);
-        ui_text(b.x + 206, b.y, b.w - 246, b.h, value, 19, 1, YELLOW);
-        ui_text(b.x + b.w - 40, b.y, 30, b.h, ">", 24, 1, DIM);
-    }
-    if (g_options) {
-        ui_box(488, TOP, 448, 250, 0xff14205au);
-        ui_text(508, TOP + 10, 408, 230, about(g_row), 20, 0, WHITE);
-    }
-    ui_text(500, 0, 436, 46, g_row == ROW_SPEED ? "Left and right: slower, faster   Circle done" : "X next   Square previous   Circle done", 15, 2, DIM);
-}
+// ---- everything of ours that lies over the game --------------------------------------------------------------------------------------------
+void controls_screen_show(void) { menus_controls(); }
+bool controls_screen_open(void) { return menu_open() || reader_open(); }                   // the help pages (reader.c) are shown the same way
+void controls_screen_buttons(uint32_t pressed, uint32_t held, float dt) { if (menu_open()) menu_buttons(pressed, held, dt); else if (reader_open()) reader_buttons(pressed, held, dt); }
+void controls_screen_touch(int kind, float x, float y) { if (menu_open()) menu_touch(kind, x, y); else if (reader_open()) reader_touch(kind, x, y); }
+void controls_screen_paint(void) { if (menu_open()) menu_paint(); else if (reader_open()) reader_paint(); }

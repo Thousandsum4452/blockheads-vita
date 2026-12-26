@@ -12,26 +12,31 @@ static const Layout g_default = {
     .button = { [PAD_CROSS] = ACT_USE, [PAD_CIRCLE] = ACT_CANCEL, [PAD_SQUARE] = ACT_ITEM_USE, [PAD_TRIANGLE] = ACT_ITEM_OPEN,
                 [PAD_L] = ACT_ITEM_PREV, [PAD_R] = ACT_ITEM_NEXT, [PAD_START] = ACT_PAUSE, [PAD_SELECT] = ACT_ZOOM },
     .dir = { [DIR_LSTICK] = MOVE_WALK, [DIR_RSTICK] = MOVE_CAMERA, [DIR_DPAD] = MOVE_MARK },
-    .arrows = ARROWS_AUTO, .hints = HINTS_ON, .loud = LOUD_LOUD, .picture = PICTURE_AUTO, .page = PAGE_HOLD, .heads = HEADS_HOLD, .touches = TOUCHES_ON,
-    .back = BACK_WALK, .speed = SPEED_MIDDLE, .draw = DRAW_GOLD, .rest = REST_ONE, .see = SEE_ALL,
+    .arrows = ARROWS_AUTO, .hints = HINTS_ON, .loud = LOUD_LOUD, .picture = PICTURE_AUTO, .crystals = CRYSTALS_FREE, .page = PAGE_HOLD, .heads = HEADS_HOLD, .touches = TOUCHES_ON,
+    .back = BACK_WALK, .speed = SPEED_MIDDLE, .draw = DRAW_GOLD, .rest = REST_ONE, .see = SEE_ALL, .fps = FPS_AUTO, .battery = 1, .nohud = 0, .film = 0, .info = INFO_OFF, .store = STORE_ALL,
 };
 typedef struct { const char *key, *text; } Word;                          // in the file, on the screen
-static const Word g_buttons[PAD_BUTTONS] = { {"cross", "Cross"}, {"circle", "Circle"}, {"square", "Square"}, {"triangle", "Triangle"}, {"l", "L"}, {"r", "R"}, {"start", "Start"}, {"select", "Select"} };
-static const Word g_dirs[DIR_COUNT] = { {"leftstick", "Left stick"}, {"rightstick", "Right stick"}, {"dpad", "D-pad"} };
-static const Word g_actions[ACT_COUNT] = { {"nothing", "Nothing"}, {"use", "Use marked square"}, {"cancel", "Stop / go back"}, {"previousitem", "Previous item"}, {"nextitem", "Next item"},
-    {"openitem", "Inventory"}, {"useitem", "Eat / use item"}, {"pause", "Pause menu"}, {"zoom", "Zoom"}, {"markerback", "Marker to me"}, {"nextblockhead", "Next Blockhead"}, {"blockheadpage", "Sleep and needs"} };
-static const Word g_moves[MOVE_COUNT] = { {"nothing", "Nothing"}, {"walk", "Walk"}, {"marker", "Move the marker"}, {"camera", "Move the camera"} };
-static const Word g_back[BACK_COUNT] = { {"walking", "When he walks"}, {"atonce", "At once"} };
-static const Word g_draw[DRAW_COUNT] = { {"gold", "Gold slot only"}, {"all", "Every slot"} };
-static const Word g_rest[REST_COUNT] = { {"1", "After 1 minute"}, {"5", "After 5 minutes"}, {"never", "Never"} };
-static const Word g_hints[HINTS_COUNT] = { {"on", "On"}, {"off", "Off"} };
-static const Word g_see[SEE_COUNT] = { {"normal", "Normal"}, {"much", "A lot"}, {"background", "Background only"}, {"off", "Off"} };
-static const Word g_loud[LOUD_COUNT] = { {"normal", "Normal"}, {"loud", "Loud"}, {"louder", "Louder"} };
-static const Word g_picture[PICTURE_COUNT] = { {"auto", "Auto"}, {"sharp", "Sharpest"}, {"faster", "Faster"}, {"fastest", "Fastest"} };
-static const Word g_page[PAGE_COUNT] = { {"page", "Character page"}, {"nothing", "Nothing"} };
-static const Word g_heads[HEADS_COUNT] = { {"hold", "Hold L or R"}, {"page", "L / R on his page"}, {"both", "Both"}, {"off", "Off"} };
-static const Word g_touches[TOUCHES_COUNT] = { {"on", "On"}, {"off", "Off"} };
-static const Word g_arrows[ARROWS_COUNT] = { {"auto", "When touching"}, {"shown", "Always"}, {"hidden", "Never"} };
+static const Word g_buttons[PAD_BUTTONS] = { {"cross", "CROSS"}, {"circle", "CIRCLE"}, {"square", "SQUARE"}, {"triangle", "TRIANGLE"}, {"l", "L"}, {"r", "R"}, {"start", "START"}, {"select", "SELECT"} };
+static const Word g_dirs[DIR_COUNT] = { {"leftstick", "LEFT STICK"}, {"rightstick", "RIGHT STICK"}, {"dpad", "D-PAD"} };
+static const Word g_actions[ACT_COUNT] = { {"nothing", "NOTHING"}, {"use", "USE SQUARE"}, {"cancel", "STOP / BACK"}, {"previousitem", "PREVIOUS ITEM"}, {"nextitem", "NEXT ITEM"},
+    {"openitem", "INVENTORY"}, {"useitem", "EAT / USE"}, {"pause", "PAUSE MENU"}, {"zoom", "ZOOM"}, {"markerback", "MARKER TO ME"}, {"nextblockhead", "NEXT PLAYER"}, {"blockheadpage", "PLAYER MENU"} };
+static const Word g_moves[MOVE_COUNT] = { {"nothing", "NOTHING"}, {"walk", "WALK"}, {"marker", "MARKER"}, {"camera", "CAMERA"} };
+static const Word g_back[BACK_COUNT] = { {"walking", "WALKING"}, {"atonce", "AT ONCE"} };
+static const Word g_draw[DRAW_COUNT] = { {"gold", "GOLD"}, {"all", "ALL"} };
+static const Word g_rest[REST_COUNT] = { {"1", "1 MINUTE"}, {"5", "5 MINUTES"}, {"never", "NEVER"} };
+static const Word g_hints[HINTS_COUNT] = { {"on", "ON"}, {"auto", "AUTO"}, {"off", "OFF"} };
+static const Word g_fps[FPS_COUNT] = { {"auto", "AUTO"}, {"60", "60"}, {"30", "30"} };
+static const Word g_yes[2] = { {"off", "OFF"}, {"on", "ON"} };
+static const Word g_store[STORE_COUNT] = { {"all", "ALL"}, {"same", "SAME"} };
+static const Word g_info[INFO_COUNT] = { {"off", "OFF"}, {"clock", "CLOCK"}, {"place", "PLACE"}, {"speed", "FPS"}, {"all", "ALL"} };
+static const Word g_see[SEE_COUNT] = { {"normal", "NORMAL"}, {"much", "A LOT"}, {"background", "BACKGROUND"}, {"off", "OFF"} };
+static const Word g_loud[LOUD_COUNT] = { {"normal", "NORMAL"}, {"loud", "LOUD"}, {"louder", "LOUDER"} };
+static const Word g_picture[PICTURE_COUNT] = { {"auto", "AUTO"}, {"sharp", "SHARPEST"}, {"faster", "FASTER"}, {"fastest", "FASTEST"} };
+static const Word g_crystals[CRYSTALS_COUNT] = { {"free", "ON"}, {"shop", "OFF"} };
+static const Word g_page[PAGE_COUNT] = { {"page", "PLAYER MENU"}, {"nothing", "NOTHING"} };
+static const Word g_heads[HEADS_COUNT] = { {"hold", "NEXT PLAYER"}, {"page", "ONLY IN MENU"}, {"both", "BOTH"}, {"off", "NOTHING"} };
+static const Word g_touches[TOUCHES_COUNT] = { {"on", "ON"}, {"off", "OFF"} };
+static const Word g_arrows[ARROWS_COUNT] = { {"auto", "AUTO"}, {"shown", "ON"}, {"hidden", "OFF"} };
 
 const char *layout_button_name(int i) { return g_buttons[i].text; }
 const char *layout_dir_name(int i) { return g_dirs[i].text; }
@@ -41,6 +46,7 @@ const char *layout_arrows_text(int a) { return g_arrows[a].text; }
 const char *layout_hints_text(int h) { return g_hints[h].text; }
 const char *layout_loud_text(int l) { return g_loud[l].text; }
 const char *layout_picture_text(int p) { return g_picture[p].text; }
+const char *layout_crystals_text(int c) { return g_crystals[c].text; }
 const char *layout_page_text(int p) { return g_page[p].text; }
 const char *layout_heads_text(int h) { return g_heads[h].text; }
 const char *layout_touches_text(int t) { return g_touches[t].text; }
@@ -49,7 +55,11 @@ const char *layout_draw_text(int d) { return g_draw[d].text; }
 const char *layout_rest_text(int r) { return g_rest[r].text; }
 
 const char *layout_see_text(int s) { return g_see[s].text; }
+const char *layout_fps_text(int f) { return g_fps[f].text; }
+const char *layout_info_text(int i) { return g_info[i].text; }
 
+static struct { uint8_t fps, battery; } g_first = { FPS_AUTO, 1 };          // what settings.txt says, until he chooses in the game
+void layout_first(int fps, bool battery) { g_first.fps = fps == 30 ? FPS_30 : fps == 60 ? FPS_60 : FPS_AUTO; g_first.battery = battery; }
 void layout_default(void) { g_layout = g_default; }
 
 static int find(const Word *w, int n, const char *key) { for (int i = 0; i < n; i++) if (!strcmp(w[i].key, key)) return i; return -1; }
@@ -58,6 +68,7 @@ static void set(uint8_t *to, int v) { if (v >= 0) *to = (uint8_t)v; }
 void layout_load(void) {
     char path[256], line[128], key[32], val[32];
     layout_default();
+    g_layout.fps = g_first.fps; g_layout.battery = g_first.battery;
     snprintf(path, sizeof path, "%s/controls.txt", plat_data_dir());
     FILE *f = fopen(path, "rb");
     if (!f) return;
@@ -78,13 +89,20 @@ void layout_load(void) {
         else if (!strcmp(key, "quickdraw")) set(&g_layout.draw, find(g_draw, DRAW_COUNT, val));
         else if (!strcmp(key, "pausewhenidle")) set(&g_layout.rest, find(g_rest, REST_COUNT, val));
         else if (!strcmp(key, "stickspeed")) { int v = atoi(val); if (v >= SPEED_LEAST && v <= SPEED_MOST) g_layout.speed = (uint8_t)v; }
+        else if (!strcmp(key, "fps")) set(&g_layout.fps, find(g_fps, FPS_COUNT, val));
+        else if (!strcmp(key, "savebattery")) set(&g_layout.battery, find(g_yes, 2, val));
+        else if (!strcmp(key, "nohud")) set(&g_layout.nohud, find(g_yes, 2, val));
+        else if (!strcmp(key, "filmcamera")) set(&g_layout.film, find(g_yes, 2, val));
+        else if (!strcmp(key, "storeall")) set(&g_layout.store, find(g_store, STORE_COUNT, val));
+        else if (!strcmp(key, "infoline")) set(&g_layout.info, find(g_info, INFO_COUNT, val));
+        else if (!strcmp(key, "crystals")) set(&g_layout.crystals, find(g_crystals, CRYSTALS_COUNT, val));
     }
     fclose(f);
     LOGI("controls", "the player's own layout: %s", memcmp(&g_layout, &g_default, sizeof g_layout) ? "changed" : "as delivered");
 }
 
 void layout_save(void) {
-    char path[256], t[2048];
+    char path[256], t[2560];
     size_t n = 0;
 #define SAY(...) do { int k_ = snprintf(t + n, sizeof t - n, __VA_ARGS__); n += k_ > 0 && (size_t)k_ < sizeof t - n ? (size_t)k_ : 0; } while (0)
     snprintf(path, sizeof path, "%s/controls.txt", plat_data_dir());
@@ -93,10 +111,11 @@ void layout_save(void) {
     for (int i = 0; i < PAD_BUTTONS; i++) SAY("%s=%s\r\n", g_buttons[i].key, g_actions[g_layout.button[i]].key);
     SAY("stickspeed=%d\r\ncameraback=%s\r\n", g_layout.speed, g_back[g_layout.back].key);
     SAY("arrows=%s\r\nhints=%s\r\nsound=%s\r\n", g_arrows[g_layout.arrows].key, g_hints[g_layout.hints].key, g_loud[g_layout.loud].key);
-    SAY("picture=%s\r\n", g_picture[g_layout.picture].key);
+    SAY("picture=%s\r\ncrystals=%s\r\n", g_picture[g_layout.picture].key, g_crystals[g_layout.crystals].key);
     SAY("holdinventory=%s\r\nswitchblockhead=%s\r\ntouchbuttons=%s\r\n", g_page[g_layout.page].key, g_heads[g_layout.heads].key, g_touches[g_layout.touches].key);
     SAY("transparency=%s\r\n", g_see[g_layout.see].key);
     SAY("quickdraw=%s\r\npausewhenidle=%s\r\n", g_draw[g_layout.draw].key, g_rest[g_layout.rest].key);
+    SAY("fps=%s\r\nsavebattery=%s\r\nnohud=%s\r\nfilmcamera=%s\r\ninfoline=%s\r\nstoreall=%s\r\n", g_fps[g_layout.fps].key, g_yes[g_layout.battery & 1].key, g_yes[g_layout.nohud & 1].key, g_yes[g_layout.film & 1].key, g_info[g_layout.info].key, g_store[g_layout.store].key);
 #undef SAY
     keep_text(path, t);
 }

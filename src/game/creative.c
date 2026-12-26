@@ -27,7 +27,7 @@ static void *the_class(const char *name) { static void *(*get)(const char *); if
 #define WORLDS 64
 static char g_ids[WORLDS][ID + 1];
 static int g_n;
-static bool g_read, g_on;
+static bool g_read, g_on, g_rules_out;         // g_rules_out: the world has its own rules again, for as long as the list of them is open
 static void *g_world;                            // the one g_on is about
 static uint8_t g_rules[64];                      // its rules as they were
 static void list_path(char *to, size_t size, const char *more) { snprintf(to, size, "%s/creative.txt%s", plat_data_dir(), more); }
@@ -42,7 +42,7 @@ static void read_list(void) {
 static void write_list(void) {
     char path[256], t[256 + WORLDS * (ID + 2)];
     list_path(path, sizeof path, "");
-    size_t n = (size_t)snprintf(t, sizeof t, "The worlds with creative mode. Easier to change in the game: pause menu, Controls, Options.\r\n");
+    size_t n = (size_t)snprintf(t, sizeof t, "The worlds with creative mode. Easier to change in the game: pause menu, Options, Cheats.\r\n");
     for (int i = 0; i < g_n; i++) n += (size_t)snprintf(t + n, sizeof t - n, "%s\r\n", g_ids[i]);
     keep_text(path, t);
 }
@@ -75,6 +75,7 @@ static void gather(void *self, void *cmd) {      // -[Blockhead updateGatherSpee
     STATE(float, self, STATE_SPEED) = 256;
     STATE(float, self, STATE_TIMER) = 0.3f;      // the game looks every 0.3 seconds: now
 }
+static void search_tick(void);
 void creative_tick(const Scene *s) {
     if (!g_ok) return;
     if (!s->ui) { creative_hide(NULL); return; }
@@ -86,7 +87,8 @@ void creative_tick(const Scene *s) {
         LOGD("creative", "world %s, %d in the list, creative mode %s", id, g_n, g_on ? "on" : "off");
         if (g_on) LOGI("creative", "this world has creative mode");
     }
-    if (!g_on) return;
+    search_tick();
+    if (!g_on || g_rules_out) return;
     set_rules(g_world, true);                    // the game may have made them anew
     void *all = SEND(SEND(g_world, "dynamicWorld"), "blockheads");
     for (int i = 0, n = count_of(all); i < n; i++) {
@@ -95,12 +97,19 @@ void creative_tick(const Scene *s) {
         for (int at = STATE_HEALTH; at <= STATE_ENERGY; at += 4) if (STATE(float, head, at) < 1) STATE(float, head, at) = 1;
     }
 }
+void creative_rules_shown(bool on) {
+    if (!g_ok || !g_world || on == g_rules_out) return;
+    if (on && g_on) set_rules(g_world, false);
+    if (!on) memcpy(g_rules, &AT(uint8_t, g_world, World_customRules), sizeof g_rules);
+    g_rules_out = on;
+}
 void creative_switch(void) {
     char id[80];
     void *world = controls_world();
     if (!g_ok || !world || world != g_world || strlen(text_of(AT(void *, world, World_saveID), id, sizeof id)) != ID) return;
     if (!mark(id, !g_on)) return;
     if (!g_on) backups_before_creative(id);      // items cannot be un-given, so the world as it was is kept
+    if (!g_on) memcpy(g_rules, &AT(uint8_t, world, World_customRules), sizeof g_rules);
     __atomic_store_n(&g_on, !g_on, __ATOMIC_RELAXED);
     set_rules(world, g_on);
     LOGI("creative", "creative mode is %s in this world", g_on ? "on" : "off");
@@ -110,7 +119,7 @@ void creative_switch(void) {
 // The game has its items in eight groups for its trade portal; what cannot be traded comes from a list here. The chest shows them on
 // eight pages: the workbenches have one of their own, coins are with the metals.
 typedef struct { int16_t type; uint8_t page; } Thing;
-enum { BENCHES = 8, PAGES = 8 };                 // the groups of the game are 0..7
+enum { BENCHES = 8, PAGES = 8, FOUND = PAGES };  // the groups of the game are 0..7. FOUND: the page with what he searched for, which has no tab
 static const struct { const char *name; int8_t group[2]; int16_t sign; } g_pages[PAGES] = {                      // sign: the item on its tab
     { "BLOCKS", { 0, -1 }, 0 }, { "WORKBENCHES", { BENCHES, -1 }, 0 }, { "TOOLS AND WEAPONS", { 2, -1 }, 66 }, { "CRAFTED", { 5, -1 }, 0 }, { "FOOD AND PLANTS", { 1, -1 }, 22 },
     { "CLOTHES AND ARMOR", { 3, -1 }, 0 }, { "ORE, METAL, COINS", { 4, 7 }, 72 }, { "MACHINES", { 6, -1 }, 0 } };
@@ -122,8 +131,9 @@ static const int16_t g_extra[][2] = {
     { 157, 5 }, { 296, 5 }, { 297, 5 },          // the flax mats and the clay jug have names but no pictures: never finished
 };
 #define THINGS 400
-static Thing g_thing[THINGS];
-static int g_things, g_first[PAGES + 1];         // where each page begins in it
+#define FOUND_MOST 96
+static Thing g_thing[THINGS + FOUND_MOST];
+static int g_things, g_first[PAGES + 2];         // where each page begins in it
 static const int (*g_table)[6][36];              // group, row, items
 static void make_list(void) {
     static uint8_t seen[1200];
@@ -138,7 +148,7 @@ static void make_list(void) {
             g_thing[g_things++] = (Thing){ (int16_t)t, (uint8_t)o };
         }
     }
-    g_first[PAGES] = g_things;
+    g_first[PAGES] = g_first[PAGES + 1] = g_things;
     LOGI("creative", "%d things", g_things);
 }
 
@@ -152,15 +162,17 @@ enum { ACROSS = 8, ROWS = 6, KEPT = ROWS + 2 };  // KEPT: rows of slots that exi
 #define TABS (PANEL_Y + 5.0f)
 #define TOP (PANEL_Y + 104.0f)                   // the first row of slots
 #define PANEL_H (104 + ROWS * (int)STEP - 2)
-#define FRESH 12                                 // slots that get another item in one picture
+#define FRESH 12                                 // slots that get another item in one picture,
+#define FRESH_US 5000                            // and none after this time: the first ones of all take the Vita 20 ms each
 static struct {
     bool open;
     int page, at;                                // at: the picked one, in the whole list
     float scroll, goal;                          // in rows of the page
-    int was_at[PAGES]; float was_goal[PAGES];
+    int was_at[PAGES + 1]; float was_goal[PAGES + 1];
     void *ui, *slot[KEPT][ACROSS], *tab[PAGES];   // InventoryButtons; row r of the page is in slot[r % KEPT]
     int shows[KEPT][ACROSS];                     // which thing; -1 none
     int fresh;
+    uint64_t since;                              // when this picture's filling began
     Steps steps;
     char said[64]; float said_for;
     bool mine;                                   // the picker is in his own slots
@@ -183,6 +195,7 @@ void creative_show(const Scene *s, bool by_touch) {
     make_list();
     if (!g_things) return;
     if (g.at < g_first[g.page] || g.at >= g_first[g.page + 1]) g.at = g_first[g.page];
+    if (g.page == FOUND) { g.page = 0; g.at = 0; g.goal = g.scroll = 0; }
     g.open = true;
     g.mine = false;
     g.said_for = 0; g.finger = g.button = g.touched_tab = -1; g.by_touch = g.began_by_touch = by_touch;
@@ -199,6 +212,7 @@ void creative_hide(const Scene *s) {
     // Opened with a button and then touched: his slots are open because of us, and bag.c no longer knows of them.
     if (s && s->wui && !bag_on() && !g.began_by_touch) bag_slots_close(s);
 }
+static bool g_searching, g_search_new;
 static void close_all(Scene *s) {
     creative_hide(s);
     if (bag_on()) bag_close(s);
@@ -207,7 +221,7 @@ static void close_all(Scene *s) {
 static void buttons_forget(void);
 void creative_forget(void) {
     buttons_forget();
-    g.open = g.mine = false;
+    g.open = g.mine = g_rules_out = false;
     for (int r = 0; r < KEPT; r++) for (int c = 0; c < ACROSS; c++) if (g.slot[r][c]) { SEND(g.slot[r][c], "release"); g.slot[r][c] = NULL; }
     for (int i = 0; i < PAGES; i++) if (g.tab[i]) { SEND(g.tab[i], "release"); g.tab[i] = NULL; }
     g.ui = NULL;
@@ -221,7 +235,7 @@ void bench_made(int type, int n) __attribute__((weak));                    // th
 // Into his slots, as Triangle does from any other chest (bag.c).
 static void take(const Scene *s, bool stack) {
     enum { FULL = 99 };
-    if (g.at < 0 || g.at >= g_things) return;
+    if (g.at < 0 || g.at >= g_first[g.page + 1]) return;
     const int type = g_thing[g.at].type;
     const bool stacks = !g_stacks || g_stacks(type, 0, 0);
     int want = stack && stacks ? FULL : 1, went = 0;
@@ -254,11 +268,51 @@ static void turn_to(int page) {                  // each page is as he left it
     if (g.at < first_of_page() || g.at >= g_first[page + 1]) { g.at = first_of_page(); g.goal = g.scroll = 0; }
     g.said_for = 0;
 }
+// Search: a part of a name, typed on the console's keyboard. What fits is shown on a page of its own.
+static char g_words[24];
+static void search(void) {
+    if (g_searching || plat_keyboard_on()) return;
+    g_searching = plat_keyboard_open("Search for an item", "", sizeof g_words - 1, false);
+}
+static bool fits(const char *name, const char *what) {
+    char a[80], b[24];
+    size_t n = 0, k = 0;
+    for (; name[n] && n < sizeof a - 1; n++) a[n] = (char)(name[n] >= 'a' && name[n] <= 'z' ? name[n] - 32 : name[n]);
+    for (; what[k] && k < sizeof b - 1; k++) b[k] = (char)(what[k] >= 'a' && what[k] <= 'z' ? what[k] - 32 : what[k]);
+    a[n] = b[k] = 0;
+    return strstr(a, b) != NULL;
+}
+static void search_tick(void) {
+    char t[64] = "", name[80];
+    if (!g_searching) return;
+    const int r = plat_keyboard_done(t, sizeof t);
+    if (!r) return;
+    g_searching = false;
+    char *w = t + strspn(t, " \r\n");
+    w[strcspn(w, "\r\n")] = 0;
+    for (size_t n = strlen(w); n && w[n - 1] == ' ';) w[--n] = 0;
+    if (r < 0 || !w[0] || !g.open) return;
+    int n = 0;
+    Thing found[FOUND_MOST];
+    for (int i = 0; i < g_things && n < FOUND_MOST; i++) if (fits(text_of(g_name(g_thing[i].type), name, sizeof name), w)) found[n++] = g_thing[i];
+    LOGI("creative", "search: %d things", n);
+    if (!n) { char no[64]; snprintf(no, sizeof no, "NOTHING HAS \"%.20s\"", w); say(no); game_sound("littlePop.wav", 0.4f); return; }
+    if (g.page != FOUND) { g.was_at[g.page] = g.at; g.was_goal[g.page] = g.goal; }
+    snprintf(g_words, sizeof g_words, "%.23s", w);
+    for (char *c = g_words; *c; c++) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 32);
+    memcpy(g_thing + g_things, found, (size_t)n * sizeof *found);
+    g_first[FOUND + 1] = g_first[FOUND] + n;
+    g.page = FOUND; g.at = g_first[FOUND]; g.goal = g.scroll = 0; g.mine = false;
+    for (int i = 0; i < KEPT; i++) for (int c = 0; c < ACROSS; c++) g.shows[i][c] = -1;
+    g_search_new = true;
+    game_sound("click.wav", 1);
+}
+static int beside(int turn) { return g.page == FOUND ? (turn > 0 ? 0 : PAGES - 1) : (g.page + turn + PAGES) % PAGES; }
 int creative_way(void) { return on_right() ? -1 : 1; }                      // from his slots to the chest: to the left or to the right
 void creative_enter(float y, int turn) {         // the picker comes over from his slots: at that height, or to the page before or after
     g.mine = false;
     g.steps = (Steps){ creative_way(), 0, 0.34f };                           // the push that brought him here is used up
-    if (turn) { turn_to((g.page + turn + PAGES) % PAGES); return; }
+    if (turn) { turn_to(beside(turn)); return; }
     int row = (int)roundf(g.scroll) + (int)fmaxf(0, fminf(ROWS - 1, (y - TOP) / STEP));
     if (row >= rows()) row = rows() - 1;
     pick(row * ACROSS + (creative_way() < 0 ? ACROSS - 1 : 0));
@@ -309,8 +363,9 @@ void creative_buttons(Scene *s) {
     g.goal = g.goal < 0 ? 0 : g.goal > most() ? most() : g.goal;
     if (PRESSED(s, PAD_CROSS)) take(s, false);
     else if (PRESSED(s, PAD_TRIANGLE)) take(s, true);
-    else if (PRESSED(s, PAD_L) || PRESSED(s, PAD_R)) { turn_to((g.page + (PRESSED(s, PAD_L) ? PAGES - 1 : 1)) % PAGES); game_sound("littlePop.wav", 1); }
-    else if (PRESSED(s, PAD_CIRCLE)) close_all(s);
+    else if (PRESSED(s, PAD_L) || PRESSED(s, PAD_R)) { turn_to(beside(PRESSED(s, PAD_L) ? -1 : 1)); game_sound("littlePop.wav", 1); }
+    else if (PRESSED(s, PAD_SELECT)) search();
+    else if (PRESSED(s, PAD_CIRCLE)) { if (g.page == FOUND) { turn_to(0); game_sound("littlePop.wav", 1); } else close_all(s); }
     else if (PRESSED(s, PAD_SQUARE)) { to_mine(s); game_sound("littlePop.wav", 1); }
     else if (PRESSED(s, PAD_START)) { close_all(s); SEND(s->world, "pauseButtonTapped"); }
 }
@@ -322,15 +377,16 @@ void creative_hints(void) {
     if (most() > 0) hint(UI_RSTICK, "Scroll");
     hint(PAD_L, NULL); hint(PAD_R, "Other kind");
     if (bag_on()) hint(PAD_SQUARE, "My inventory");
-    hint(PAD_CIRCLE, "Close");
+    hint(PAD_SELECT, "Search");
+    hint(PAD_CIRCLE, g.page == FOUND ? "Back" : "Close");
 }
 
 // ---- by touch --------------------------------------------------------------------------------------------------------------------
 // His own slots are the game's: a finger on them is not for us.
-enum { ONE, STACK, CLOSE, BUTTONS, HAND = BUTTONS };                       // HAND: his own, above his slots. It opened all of this, and closes it
-#define BUTTON_W 180
+enum { ONE, STACK, SEARCH, CLOSE, BUTTONS, HAND = BUTTONS };                       // HAND: his own, above his slots. It opened all of this, and closes it
+#define BUTTON_W 138
 #define BUTTON_H 40
-#define BUTTON_STEP 191
+#define BUTTON_STEP 141
 #define BUTTONS_Y (PANEL_Y + PANEL_H + 1)
 #define BUTTONS_W (BUTTON_STEP * (BUTTONS - 1) + BUTTON_W)
 static int g_do = -1, g_do_at = -1, g_do_tab = -1;                          // for the next tick: a button, a slot or a tab that was tapped
@@ -370,7 +426,7 @@ bool creative_took(TouchKind kind, TouchPoint p) {
 void creative_touch_tick(Scene *s) {
     if (g_do_tab >= 0 && g_do_tab != g.page) { turn_to(g_do_tab); game_sound("littlePop.wav", 1); }
     if (g_do_at >= 0) { if (g_do_at == g.at) take(s, false); else { g.at = g_do_at; g.said_for = 0; game_sound("littlePop.wav", 1); } }     // once: choose it; again: take one
-    if (g_do == ONE) take(s, false); else if (g_do == STACK) take(s, true); else if (g_do == CLOSE) close_all(s); else if (g_do == HAND) { close_all(s); bag_slots_close(s); bag_hold(s, 0, -1); }
+    if (g_do == ONE) take(s, false); else if (g_do == STACK) take(s, true); else if (g_do == SEARCH) search(); else if (g_do == CLOSE) close_all(s); else if (g_do == HAND) { close_all(s); bag_slots_close(s); bag_hold(s, 0, -1); }
     g_do = g_do_at = g_do_tab = -1;
 }
 
@@ -379,19 +435,22 @@ void creative_touch_tick(Scene *s) {
 static uint32_t *g_panel;
 static void panel(void) {                        // the box behind the slots; what changes often lies over it
     static int had = -1;
-    const bool fresh = !g_panel || had != g.page;
+    const bool fresh = !g_panel || had != g.page || g_search_new;
     if (!g_panel) g_panel = malloc((size_t)PANEL_W * PANEL_H * 4);
     if (!g_panel) return;
     if (fresh) {
         had = g.page;
+        g_search_new = false;
+        char title[48];
+        snprintf(title, sizeof title, g.page == FOUND ? "\"%s\": %d" : "%s", g.page == FOUND ? g_words : g_pages[g.page].name, on_page());
         memset(g_panel, 0, (size_t)PANEL_W * PANEL_H * 4);
         ui_paint_on(g_panel, PANEL_W, PANEL_H);
         ui_box(0, 0, PANEL_W, PANEL_H, 0xffb8c8e8u);
         ui_box(2, 2, PANEL_W - 4, PANEL_H - 4, 0xf00c1c48u);
         ui_box(2, 2, PANEL_W - 4, 70, 0xff081030u);
         ui_box(2, 72, PANEL_W - 4, 30, 0xff2c56a0u);
-        ui_box(10 + (float)g.page * STEP - 3, 2, SLOT + 6, 70, 0xff2c56a0u);                                     // the tab of this page is one with the line below it
-        ui_text(PANEL_W - 230, 72, 216, 30, g_pages[g.page].name, 16, 2, 0xffc8d8f4u);
+        if (g.page < PAGES) ui_box(10 + (float)g.page * STEP - 3, 2, SLOT + 6, 70, 0xff2c56a0u);                                     // the tab of this page is one with the line below it
+        ui_text(PANEL_W - 230, 72, 216, 30, title, 16, 2, 0xffc8d8f4u);
         if (most() > 0) ui_box(PANEL_W - 16, 104, 6, (float)BAR_H - 2, 0xff0a1238u);
         ui_paint_on(NULL, 0, 0);
     }
@@ -429,7 +488,7 @@ static void words(void) {                        // what the picker is on, and w
 static RoundButton g_round[BUTTONS];
 static void buttons_forget(void) { for (int i = 0; i < BUTTONS; i++) round_forget(&g_round[i]); }
 static void touch_buttons(const float m[16], float dt) {
-    static const char *const words[BUTTONS] = { "TAKE ONE", "FULL STACK", "CLOSE" };
+    static const char *const words[BUTTONS] = { "TAKE ONE", "STACK", "SEARCH", "CLOSE" };
     for (int i = 0; i < BUTTONS; i++) round_draw(&g_round[i], &g_scene, m, dt, left_edge() + (float)(i * BUTTON_STEP), BUTTONS_Y, BUTTON_W, BUTTON_H, words[i], i == CLOSE ? ROUND_BLUE : ROUND_GREEN, i == g.button);
 }
 static void *new_button(const float m[16]) {     // it lies in the corner of the screen and is drawn somewhere else
@@ -438,13 +497,17 @@ static void *new_button(const float m[16]) {     // it lies in the corner of the
     return is ? SEND(is, "initWithFrame:cache:windowInfo:textFrame:alignment:title:topLevel:isChest:clothingSubSlotIndex:world:", x, y, size, size, AT(void *, g_scene.wui, WorldUI_cache), AT(void *, g_scene.wui, WorldUI_windowInfo), 0, 0, 0, 0, 2, NULL, 0, 1, -1, g_scene.world) : NULL;
 }
 static void fill(void *b, int type) { SEND(b, "updateItem:", type ? SEND(the_class("NSMutableArray"), "arrayWithObject:", new_item(type)) : SEND(the_class("NSMutableArray"), "array")); }
+static bool may_fill(void) {                     // at least one in every picture
+    if (g.fresh <= 0 || (g.fresh < FRESH && plat_us() - g.since > FRESH_US)) return false;
+    g.fresh--;
+    return true;
+}
 static void *slot_for(int row, int c, const float m[16]) {                 // NULL: not in this picture yet
     void **b = &g.slot[row % KEPT][c];
     int *shows = &g.shows[row % KEPT][c];
     const int want = g_thing[first_of_page() + row * ACROSS + c].type;
     if (*b && *shows == want) return *b;
-    if (g.fresh <= 0) return NULL;               // a page comes in a few pictures, so that none takes long
-    g.fresh--;
+    if (!may_fill()) return NULL;               // a page comes in a few pictures, so that none takes long
     if (!*b) *b = new_button(m);
     if (*b) { *shows = want; fill(*b, want); }
     return *b;
@@ -459,8 +522,9 @@ static void front(const float m[16], float dt) {
     const int first = (int)floorf(g.scroll);
     const float part = g.scroll - (float)first, x0 = left_edge() + 10;
     g.fresh = FRESH;
+    g.since = plat_us();
     for (int i = 0; i < PAGES; i++) {
-        if (!g.tab[i] && (g.tab[i] = new_button(m))) fill(g.tab[i], g_pages[i].sign ? g_pages[i].sign : g_thing[g_first[i]].type);
+        if (!g.tab[i] && may_fill() && (g.tab[i] = new_button(m))) fill(g.tab[i], g_pages[i].sign ? g_pages[i].sign : g_thing[g_first[i]].type);
         if (g.tab[i]) draw_slot(g.tab[i], m, dt, x0 + (float)i * STEP, TABS);
         if (i == g.page) overlay_glow(x0 + (float)i * STEP + 2, TABS + 2, SLOT - 4, SLOT - 4, 0xffffffffu, 0.9f);
     }

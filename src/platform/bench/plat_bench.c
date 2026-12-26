@@ -277,3 +277,6 @@ void plat_install_crash_handler(void) {
 }
 void plat_close_app(void) { printf("the app would save and close now\n"); }
 uint64_t plat_thread_ran_us(uint32_t id) { (void)id; return 0; }
+int plat_battery(void) { const char *e = getenv("BH_BATTERY"); return e ? atoi(e) : 77; }
+bool plat_charging(void) { return false; }
+void plat_helper_thread(const char *name) { (void)name; if (nice(5) == -1) { } }

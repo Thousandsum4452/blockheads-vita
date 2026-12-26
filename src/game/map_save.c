@@ -32,6 +32,7 @@ static void run(void *block) {
     g_release(block);
 }
 static void *worker(void *unused) {
+    plat_helper_thread("the map");
     pthread_mutex_lock(&g_m);
     for (;;) {
         while (!g_first) pthread_cond_wait(&g_more, &g_m);

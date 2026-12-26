@@ -1,5 +1,7 @@
 // See reader.h.
 #include "reader.h"
+#include "skin.h"
+#include "../game/scene.h"
 #include "ui.h"
 #include "../core/log.h"
 #include "../game/controls.h"
@@ -14,8 +16,8 @@ enum { PLAIN, HEAD, MIDDLE };
 typedef struct { char *text; uint8_t kind, page; float y; } Row;           // one line on the screen
 #define LEFT 60.0f
 #define WIDE 840.0f
-#define TOP 62.0f
-#define END 488.0f
+#define TOP 68.0f
+#define END 486.0f
 static Row *g_row;
 static int g_rows, g_room, g_pages, g_page;
 static bool g_open;
@@ -118,8 +120,8 @@ static jvalue web_view(jobject self, const jvalue *a, struct JMethod *m) {
 const JavaMethodDef g_java_reader[] = { { "com/noodlecake/noodlewebview/NoodleWebView", "showBlockheadsWebView", NULL, web_view }, { NULL, NULL, NULL, NULL } };
 
 bool reader_open(void) { return g_open; }
-static void close_reader(void) { g_open = false; forget(); ui_changed(); }
-static void turn(int step) { const int to = g_page + step; if (to >= 0 && to < g_pages) { g_page = to; ui_changed(); } }
+static void close_reader(void) { game_sound("click.wav", 1); g_open = false; forget(); ui_changed(); }
+static void turn(int step) { const int to = g_page + step; if (to >= 0 && to < g_pages) { g_page = to; game_sound("littlePop.wav", 1); ui_changed(); } }
 void reader_buttons(uint32_t pressed, uint32_t held, float dt) {
     static float wait;
     static uint32_t were;
@@ -136,18 +138,17 @@ void reader_touch(int kind, float x, float y) {
     if (y > 490 && x > 500 && x < 680) close_reader(); else turn(x < 320 ? -1 : 1);
 }
 void reader_paint(void) {
-    char count[24];
-    snprintf(count, sizeof count, "%d / %d", g_page + 1, g_pages);
-    ui_box(0, 0, 960, 544, 0xff0a1238u);
-    ui_box(0, 0, 960, 46, 0xff14205au);
-    ui_text(0, 0, 960, 46, "HELP AND CREDITS", 28, 1, 0xffffffffu);
-    ui_text(820, 0, 120, 46, count, 20, 2, 0xffb8c8e8u);
+    char title[48];
+    if (!skin_open()) { g_open = false; return; }
+    snprintf(title, sizeof title, "HELP AND CREDITS  %d / %d", g_page + 1, g_pages);
+    skin_box(0, 0, 960, 544, 0xb0101c5cu);
+    skin_window(28, 15, 904, 514, title);
     for (int i = 0; i < g_rows; i++) {
         const Row *r = &g_row[i];
         if (r->page != g_page || !r->text) continue;
-        ui_text(LEFT - 10, r->y, WIDE + 40, g_high[r->kind], r->text, g_size[r->kind], r->kind == MIDDLE ? 1 : 0, r->kind == HEAD ? 0xffffe680u : 0xffffffffu);
+        skin_fit(r->kind == MIDDLE ? 480 : LEFT - 10, r->y + g_high[r->kind] / 2, r->text, r->kind == HEAD ? 24 : 18, r->kind == MIDDLE ? 1 : 0, r->kind == HEAD ? SKIN_YELLOW : SKIN_WHITE, WIDE + 20);
     }
-    if (g_page > 0 || g_pages > 1) { ui_button(PAD_L, 290, 503, 28); ui_button(PAD_R, 324, 503, 28); ui_text(360, 501, 150, 32, "Turn page", 18, 0, 0xffb8c8e8u); }
-    ui_button(PAD_CIRCLE, 520, 503, 28);
-    ui_text(554, 501, 120, 32, "Back", 18, 0, 0xffb8c8e8u);
+    if (g_pages > 1) { skin_sign(PAD_L, 290, 494, 26); skin_sign(PAD_R, 322, 494, 26); skin_text(358, 506, "TURN PAGE", 16, 0, SKIN_WHITE); }
+    skin_sign(PAD_CIRCLE, 530, 494, 26);
+    skin_text(564, 506, "BACK", 16, 0, SKIN_WHITE);
 }

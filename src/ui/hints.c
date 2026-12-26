@@ -3,6 +3,7 @@
 #include "hint_back.h"
 #include "ui.h"
 #include "../game/controls.h"
+#include "../platform/platform.h"
 #include <math.h>
 #include <string.h>
 
@@ -11,9 +12,10 @@
 #define SIGN 22                                  // the pictures of the buttons are 28; a little smaller looks better
 #define SEE 0.72f                                // how much is left of what is see-through (Options, Transparency)
 #define SEE_LESS 0.45f
+#define AUTO_MS 4000
 #define LABEL_W 520
 #define LABEL_H 32
-typedef struct { int n; struct { int button; char text[28]; } h[10]; char label[96]; bool menu; } Said;
+typedef struct { int n; struct { int button; char text[40]; } h[10]; char label[96]; bool menu; } Said;
 static Said g_said, g_shown;
 static uint32_t g_bar[BAR_W * BAR_H], g_label[LABEL_W * LABEL_H];
 static bool g_bar_new, g_label_new;
@@ -91,7 +93,11 @@ void hints_draw(bool wanted) {
     see = g_layout.see;
     if (g_said.n && (other || g_said.n != g_shown.n || memcmp(g_said.h, g_shown.h, sizeof g_said.h))) { paint_bar(); g_bar_new = true; memcpy(g_shown.h, g_said.h, sizeof g_said.h); g_shown.n = g_said.n; }
     if (g_said.label[0] && strcmp(g_said.label, g_shown.label)) { paint_label(); g_label_new = true; memcpy(g_shown.label, g_said.label, sizeof g_said.label); }
-    if (wanted && g_said.n) { overlay_picture(OVERLAY_HINTS, g_bar, BAR_W, BAR_H, 4, 544 - BAR_H - 3, see == SEE_ALL ? SEE : see == SEE_MUCH ? SEE_LESS : 1, g_bar_new); g_bar_new = false; }
+    static uint64_t since;                       // "auto": it is away when nothing changed for a while
+    float still = 1;
+    if (g_bar_new || !since || g_hold.button >= 0) since = plat_ms();
+    if (g_layout.hints == HINTS_AUTO) still = fmaxf(0, fminf(1, 1 - ((float)(plat_ms() - since) - AUTO_MS) / 500));
+    if (wanted && g_said.n && still > 0) { overlay_picture(OVERLAY_HINTS, g_bar, BAR_W, BAR_H, 4, 544 - BAR_H - 3, (see == SEE_ALL ? SEE : see == SEE_MUCH ? SEE_LESS : 1) * still, g_bar_new); g_bar_new = false; }
     if (g_said.label[0]) { overlay_picture(OVERLAY_NAME, g_label, LABEL_W, LABEL_H, (960 - LABEL_W) / 2, 544 - BAR_H - LABEL_H - 8, 1, g_label_new); g_label_new = false; }
     if (g_hold.button >= 0 && g_hold.button < PAD_BUTTONS) draw_ring(wanted);
 }

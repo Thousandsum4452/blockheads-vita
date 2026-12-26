@@ -6,13 +6,14 @@ Play **your own copy** of The Blockheads on a PS Vita. Fully offline, single pla
 
 The game itself is not in this app: you bring your own APK of the Android version, 1.7.6.
 
-> **This is an early version.** Make a backup of your worlds before you install a new one (every world has a BACKUP button). 0.10.4 was tried on a real Vita by its maker, and 0.10.2 was played there without a crash. Most places run at 57 to 60 pictures a second; very busy places in a very large world can be slower. Opening a sign or a chest, or flying fast into new ground, can still stop the picture for a moment.
+> **This is an early version.** Make a backup of your worlds before you install a new one (every world has a BACKUP button). 0.11.2 was tried on a real Vita by its maker. Most places run at 57 to 60 pictures a second; very busy places in a very large world can be slower. Opening a sign or a chest, or flying fast into new ground, can still stop the picture for a moment.
 
 - Everything works **with buttons alone**, and everything works **with touch alone**. The bottom of the screen says what each button does.
 - The camera on the right stick, a map, and L / R for your items.
 - **Creative mode** for each world: every item, no hunger, no damage.
 - Your Blockheads **go on working while the game is closed**, as on the phone.
-- **Backups**, and a folder for adding and sharing worlds.
+- **Time and weather** as you like them, and **tools for filming**: no HUD, a slow camera, a time-lapse.
+- **Backups** you can go back to, and a folder for adding and sharing worlds.
 
 ## What you need
 
@@ -68,7 +69,7 @@ No cable? Set "SELECT button" to FTP instead and copy the files over Wi-Fi with 
 
 Everything can be done with buttons alone, and everything can be done with touch alone. The bottom of the screen always says what the
 buttons do at that moment. Pause menu, **Controls** has two pages (L / R): **Buttons**, where every button can be changed, and
-**Options** for everything else, such as **Button hints** on or off and the **Transparency** of those hints. **Info: how to play** has seven short pages, the last one with the credits.
+**Options** for everything else, such as **Button hints** on or off and the **Transparency** of those hints. **How to play** has eight short pages, the last one with the credits.
 
 **In a world**
 
@@ -82,7 +83,7 @@ buttons do at that moment. Pause menu, **Controls** has two pages (L / R): **But
 | L or R, held | Go to your previous / next Blockhead |
 | L + R together | Empty hand. L or R after that brings the last item back |
 | Triangle | Inventory |
-| Triangle, held | The character page: sleep, needs, name, get a workbench. A ring on the hint fills up while you hold. Triangle again or Circle closes it |
+| Triangle, held | The player menu: sleep, needs, name, get a workbench. A ring on the hint fills up while you hold. Triangle again or Circle closes it |
 | Square | Eat or use the item you hold |
 | Circle | Close a window; stop what your Blockhead is doing; bring the camera back to him; hide the marker |
 | Start | Pause menu |
@@ -100,7 +101,7 @@ Photos are PNG files in `ux0:data/blockheads/photos`.
 | Square | Take half / put down one |
 | Triangle | Quick move. With a chest: into it, or out of it (gold slots first, then blue ones). Without: clothes on and off, everything else between the gold and the blue slots. All full: it stays |
 | L / R | To the other side: your things / the chest. Without a chest: to your Blockheads (Cross on one again: Sleep and needs) |
-| Select | Without a chest: throw out the stack the picker is on, or what you carry. With a chest: store all that is in your baskets (nothing in the baskets: the stacks of which the chest already has some; never tools) |
+| Select | Without a chest: throw out the stack the picker is on, or what you carry. With a chest: store all that is in your baskets, or only what the chest already has some of (Controls, Options, **Store all**: *Same items*) (nothing in the baskets: the stacks of which the chest already has some; never tools) |
 | Circle | Put back what you carry; again: close |
 
 **Quick draw**
@@ -108,11 +109,11 @@ Photos are PNG files in `ux0:data/blockheads/photos`.
 The slot right beside each basket is gold. Put there what you use most (pickaxe, spade, torches): L and R go through the row at the side of the
 screen and, for each basket, stop only at its gold slot. An empty gold slot is skipped. The rest of the basket is one press further: Triangle,
 go to it, Cross twice (or drag it), or tap it. Rather have L and R go through everything, as before? Pause menu, **Controls**, Options, **Baskets, L / R**:
-*Every slot*.
+*All*.
 
 **Creative mode**
 
-An option of each world, off until you switch it on: pause menu, **Controls**, press L or R for *Options*, **Creative mode**. A backup of the world is
+An option of each world, off until you switch it on: pause menu, **Options**, **Cheats**, **Creative mode**. A backup of the world is
 made first, by itself. From then on in that world: every item of the game, no hunger, tiredness or damage, tools and
 clothes stay whole, and digging takes no time. Switch it off in the same place; what you took stays.
 
@@ -126,11 +127,12 @@ Triangle opens a chest with every item, and your own slots and baskets open besi
 | L / R | The next of the eight pages: blocks, workbenches, tools and weapons, crafted things, food and plants, clothes, metals and coins, machines |
 | Right stick | Scroll, on the pages that are longer than the screen |
 | Square | Jump to your own slots, and back |
+| Select | Search: type a part of a name, such as BRICK. Circle goes back to all pages |
 | Circle | Close both |
 
 In your own slots everything works as always. Too much of something? Pick it up with Cross, go over to the chest with it and press Cross again: it is gone then.
 
-By touch: tap the hand, and it opens together with your inventory; tap the hand again to close both. Tap one of the pictures at the top for its page, tap an item, then **TAKE ONE** or **FULL STACK** (tapping it
+By touch: tap the hand, and it opens together with your inventory; tap the hand again to close both. Tap one of the pictures at the top for its page, or **SEARCH**, tap an item, then **TAKE ONE** or **STACK** (tapping it
 twice takes one); drag to scroll. Your own things can be dragged around meanwhile. Not in the chest, because the game makes them in
 another way: animals in cages, mixed paint colours, and paintings.
 
@@ -140,7 +142,7 @@ another way: animals in cages, mixed paint colours, and paintings.
 | --- | --- |
 | Walk, dig, place, open | Tap the square. The big arrows walk too |
 | Zoom, map | Two fingers together or apart |
-| Character page | Tap the picture of your Blockhead on the left |
+| Player menu | Tap the picture of your Blockhead on the left |
 | Other Blockhead | Tap his picture |
 | Inventory | Tap the hand: all baskets and clothes open. Drag things to where they should go; dropped on another item, the two change places |
 | Throw something away | Tap the hand, **THROW AWAY**, then each item, then **DONE**. Or drag it out of the inventory |
@@ -148,7 +150,7 @@ another way: animals in cages, mixed paint colours, and paintings.
 | Save and close | Pause menu, **SAVE & QUIT** (press twice). In the list of worlds: **CLOSE GAME** |
 
 The words in capitals are buttons this port adds. **SAVE & QUIT** takes the place of "Links...", and **CLOSE GAME** that of
-"More games!"; both only opened web pages. To have the menus as they were: Controls, Options, **Touch buttons**: Off.
+"More games!"; both only opened web pages. To have the menus as they were: Controls, Options, **Touch buttons**: off.
 
 **In menus, windows and pop-ups**
 
@@ -161,20 +163,42 @@ The words in capitals are buttons this port adds. **SAVE & QUIT** takes the plac
 
 Names and signs are typed with the Vita's own keyboard. On a sign Enter begins a new line; **close the keyboard** when the text is done, then press **OK**.
 
-**Change any button of the world:** pause menu, **Controls**. "Back to standard" brings the table above back. The same page has:
+**Change any button of the world:** pause menu, **Controls**. **Standard** brings the table above back. The same page has:
 
 - **Right stick** (and the left one, and the D-pad): walk, move the marker, **move the camera**, or nothing.
 - **Stick speed**: a slider from 1 to 10 for the camera, the map and a marker that is moved with a stick. Left and right move it, or a finger.
-- **Camera returns**: when he walks (standard), or at once, as soon as you let go of the stick.
-- **Hold Triangle**: the character page, or nothing.
-- **Other character**: hold L or R (standard), L / R while the character page is open, both, or off.
+- **Camera back**: when he walks (standard), or at once, as soon as you let go of the stick.
+- **Hold Triangle**: the player menu, or nothing.
+- **Other character**: hold L or R (standard), L / R while the player menu is open, both, or off.
 
-- The arrows on the screen go away while you use the stick and come back when you touch the screen (Controls, Options, **Screen arrows**). Never want them? Switch off **Blockhead D-pad** in the game's own Options, Control options: walking with the stick still works.
-- **Hold START + SELECT for one second** to save and close, or pause menu, **SAVE & QUIT**.
+- The arrows on the screen go away while you use the stick and come back when you touch the screen (Controls, Options, **Screen D-pad**: auto, on or off). **D-pad side** puts them left or right.
+- **Hold START + SELECT for two seconds** to save and close, or pause menu, **SAVE & QUIT**.
 - **After the Vita has slept**, a stick is only believed once it has been seen at rest. One that pushes by itself is ignored.
 - The world is saved by itself every 20 seconds, and when you leave it. If you close it from the home screen, at most the last 20 seconds are lost.
-- After a minute without a touch or a button the game goes to its pause menu. Controls, Options, **Pause when idle**: after 1 minute, after 5 minutes, or never.
-- Too quiet or too loud? Pause menu, **Controls**, Options, **Sound**: Normal, Loud (standard) or Louder.
+- After a minute without a touch or a button the game goes to its pause menu. Pause menu, Options, Video options, **Idle pause**: after 1 minute, after 5 minutes, or never.
+- Too quiet or too loud? Pause menu, **Options**, Audio options, **Loudness**: Normal, Loud (standard) or Louder.
+
+## Time, weather and custom rules
+
+Pause menu, **Options**, **Cheats**, **Time & weather**, for the world you are in: morning, noon, evening or night; clear, rain or heavy rain.
+
+- **Lock** off: it changes now, and then goes on as normal. Rain you asked for stays about three minutes.
+- **Lock** on: it stays like that in this world, also after you close the game, until you switch the lock off.
+- **Time-lapse**: a whole day in 20 seconds. Only the light changes; nothing grows or burns faster.
+
+A world with the game's own custom rules has one button more in Options: **Custom rules...**. What you change there stays, also when creative mode is on.
+
+## Filming
+
+- **No HUD** (Video options): everything on the screen is hidden, also the marker, which only shows for a moment when you move it. Start pauses, and so does a tap in the top left corner, where the pause button is still there but invisible.
+- **Hold SELECT and press START**: no HUD on or off, without a menu. (Both held for two seconds save and close the game.)
+- **Film camera** (Video options, or **hold SELECT and press Triangle**): the camera stick moves the view slowly, always at the same speed, with a soft start and end, and the view stays where you leave it. *Stick speed* says how fast.
+
+## Small helps
+
+- **Info line** (Controls, Options): the clock and the battery, where you are and the way to the portal, or the pictures a second.
+- **Button hints**, **Auto**: they go away after a moment and come back when something changes.
+- When the battery is nearly empty (10 percent, and again at 5) the world is saved at once, and it says so.
 
 ## Your worlds
 
@@ -185,9 +209,10 @@ Everything about worlds is in one folder: `ux0:data/blockheads/worlds` (made at 
 - **Your own worlds:** `worlds/copies` has a copy of each under its real name, kept up to date while you are in the main menu.
   Copy a folder from there to your PC as a backup, or give it to a friend: he puts it in his `worlds` folder.
 
-- **Backups:** in the main menu every world has a **BACKUP** button. *Make a backup now* keeps a copy with the date and time in
-  `ux0:data/blockheads/backups`. *Put back* brings one in as a world of its own ("MY WORLD 2"), so the world you have is never written over.
-  *Remove* asks once more before it deletes. When the memory card is nearly full, no backup is made and it says so.
+- **Backups:** in the main menu every world has a **BACKUP** button. **MAKE A BACKUP** keeps a copy with the date and time in
+  `ux0:data/blockheads/backups`. Pick one from the list to **GO BACK TO THIS** (your world becomes as it was then; how it is now is saved as a backup first),
+  to **OPEN AS NEW WORLD**, or to **DELETE** it. **OTHER WORLDS...** has the backups of worlds you deleted as well. A backup is also made by itself before
+  creative mode and before a world gets custom rules. When the memory card is nearly full, nothing is done and it says so.
 
 ## While you are away
 
@@ -197,7 +222,13 @@ Somebody who only meditates does not count, as on the phone.
 
 ## Picture and speed
 
-Pause menu, **Controls**, Options, **Picture**:
+Pause menu, **Options**, **Video options**, or the wheel in the main menu.
+
+- **Classic look**: the small pictures of the first version of the game. Switched off inside a world, the new pictures come when you are back in the main menu.
+- **FPS**: 60 (as many as the Vita manages) or 30. **Save battery** slows the processor down when the game does not need all of it.
+- **Film camera** and **No HUD**: see *Filming*.
+
+**Picture**:
 
 - **Auto** (standard): as sharp as the screen can show. In a world that is too much for the graphics chip it gets a little less sharp, and sharp again when there is room.
 - **Sharpest**, **Faster**, **Fastest**: always 960x544, 720x408 or 640x368. It changes at once, so you can compare.
@@ -227,7 +258,7 @@ Never attach the APK or other files of the game.
 ## Questions
 
 - **Can I play online?** No. This is single player only, and it never goes on the internet.
-- **Can I buy or get free time crystals?** The shop in the game can't sell anything here, because the Android store for it is gone. This app doesn't give them away either, because the maker of the game still sells them on iPhone. Creative mode gives you every item in your own world.
+- **Can I buy time crystals?** Nothing can be bought here. The packs in the shop of the game cost nothing, and Double-Time is a switch: pause menu, **Options**, **Cheats**.
 - **Can I use a world from my phone?** If you have its files: put the folder of the world, or a zip of it, in `ux0:data/blockheads/worlds`.
 - **Does it need internet?** No.
 
@@ -241,7 +272,7 @@ This only exists because of the work of many others.
 - **[bythos14](https://github.com/bythos14)** makes kubridge and SceShaccCgExt. Without kubridge the game's code couldn't run at all.
 - **[TheFloW](https://github.com/TheOfficialFloW)** makes VitaShell, and showed with his ports that Android games can run on a Vita.
 - **yifanlu** and the taiHEN developers, **the VitaSDK team**, **Eric Biggers** (libdeflate), and the people behind **FFmpeg, FreeType, libpng and zlib**.
-- **Clammy_VI**, artist and contributor to Blockheads Vita.
+- **Clammy_VI**, artist.
 - Everybody who tests and sends a log.
 
 The full list with licences is in [THIRD-PARTY.md](THIRD-PARTY.md). These people didn't make or check Blockheads Vita. Please don't take problems with it to them.
@@ -260,4 +291,4 @@ Blockheads Vita is free and stays free. If you want to support the work on it, y
 
 Our own code is under the [MIT licence](LICENSE). The finished app as a whole is under the GNU GPL 3, because one of the libraries in it is: see [THIRD-PARTY.md](THIRD-PARTY.md).
 
-**This is an unofficial, free fan project.** The Blockheads belongs to Majic Jungle Software and Noodlecake Studios. They didn't make or support this project. PS Vita is a trademark of Sony Interactive Entertainment. The icon, the logo and the background of the app are pictures of The Blockheads by Majic Jungle Software, used with the permission of its creator. No other pictures, code, sounds or files of the game are in this project.
+**This is an unofficial, free fan project.** The Blockheads belongs to Majic Jungle Software and Noodlecake Studios. They didn't make or support this project. PS Vita is a trademark of Sony Interactive Entertainment. The icon, the logo and the background of the app are pictures of The Blockheads by Majic Jungle Software. No other pictures, code, sounds or files of the game are in this project.

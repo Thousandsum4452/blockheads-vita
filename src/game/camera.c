@@ -108,6 +108,7 @@ static float g_rest;                             // seconds since the stick was 
 static float g_left_at[2];                       // where the view was at the last tick
 
 float camera_speed(void) { return powf(10, ((float)g_layout.speed - SPEED_MIDDLE) / 10); }              // 1 to 10: 0.4 to 3.2
+static bool film(void) { return g_layout.film != 0; }                       // slow and even, a soft start and end, and it stays where it is
 bool camera_moving(void) { return g_speed.x || g_speed.y; }
 bool camera_away(void) { return g_away; }
 Square camera_middle(void *world) { const float *at = &AT(float, world, World_accurateTranslation); return (Square){ (int)floorf(at[0]), (int)floorf(at[1]) }; }
@@ -136,9 +137,10 @@ void camera_tick(const Scene *s, Dir push, bool walking) {
     float how = fminf(1, sqrtf(push.x * push.x + push.y * push.y)), zoom = (float)AT(double, s->world, World_pinchScale);
     // A little pushes gently, all the way is fast. Zoomed out it goes further, so that it looks equally fast.
     float most = BLOCKS_A_SECOND * camera_speed() * fmaxf(zoom, 0.5f) * how, follow = fminf(1, s->dt * 14);
+    if (film()) { most = how > 0.25f ? BLOCKS_A_SECOND * 0.2f * camera_speed() * fmaxf(zoom, 0.5f) / how : 0; follow = fminf(1, s->dt * 2.2f); }                  // always the same speed, however far the stick is pushed
     g_speed.x += (push.x * most - g_speed.x) * follow;
     g_speed.y += (push.y * most - g_speed.y) * follow;
-    if (!how && fabsf(g_speed.x) + fabsf(g_speed.y) < 0.15f * zoom) g_speed = (Dir){ 0, 0 };
+    if (!how && fabsf(g_speed.x) + fabsf(g_speed.y) < (film() ? 0.03f : 0.15f) * zoom) g_speed = (Dir){ 0, 0 };
     if (how) g_rest = 0; else g_rest += s->dt;
     if (camera_moving()) {
         if (!g_away) LOGD("camera", "looking around");
@@ -146,7 +148,8 @@ void camera_tick(const Scene *s, Dir push, bool walking) {
         SEND(s->world, "stopFollowingOrTranslatingToGoal");
         SEND(s->world, "startPinchOrPan");       // from here ...
         SEND(s->world, "updateTranslationDueToPinchOrPan:", bits(g_speed.x * s->dt), bits(g_speed.y * s->dt));             // ... so far; the game keeps it inside the world
-    } else if (g_away && AT(char, s->world, World_followingBlockhead)) g_away = false;                                    // he walks, or it is another one
+    } else if (g_away && film()) SEND(s->world, "stopFollowingOrTranslatingToGoal");
+    else if (g_away && AT(char, s->world, World_followingBlockhead)) g_away = false;                                    // he walks, or it is another one
     else if (g_away && s->head && (walking || (g_layout.back == BACK_ONCE && g_rest > BACK_AFTER_S))) camera_home(s);
     const float *at = &AT(float, s->world, World_accurateTranslation);
     g_left_at[0] = at[0]; g_left_at[1] = at[1];

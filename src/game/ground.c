@@ -252,6 +252,7 @@ static void *bench_at(void *self, void *cmd, int x, int y) {
     return g_bench_at(self, cmd, x, y);
 }
 static void *worker(void *arg) {
+    plat_helper_thread("the ground");
     (void)arg;
     pthread_mutex_lock(&g_m);
     for (;;) {

@@ -6,6 +6,7 @@
 #include "../../core/crash.h"
 #include "../../core/log.h"
 #include <kubridge.h>
+#include <psp2/power.h>
 #include <psp2/apputil.h>
 #include <psp2/audioout.h>
 #include <psp2/io/devctl.h>
@@ -236,4 +237,11 @@ void plat_install_crash_handler(void) {
     kuKernelRegisterExceptionHandler(KU_KERNEL_EXCEPTION_TYPE_DATA_ABORT, on_exception, NULL, &opt);
     kuKernelRegisterExceptionHandler(KU_KERNEL_EXCEPTION_TYPE_PREFETCH_ABORT, on_exception, NULL, &opt);
     kuKernelRegisterExceptionHandler(KU_KERNEL_EXCEPTION_TYPE_UNDEFINED_INSTRUCTION, on_exception, NULL, &opt);
+}
+int plat_battery(void) { const int n = scePowerGetBatteryLifePercent(); return n < 0 ? 0 : n; }
+bool plat_charging(void) { return scePowerIsBatteryCharging() || scePowerIsPowerOnline(); }
+void plat_helper_thread(const char *name) {      // a higher number is less important: normal is 160, the least 191
+    const SceUID me = sceKernelGetThreadId();
+    const int was = sceKernelGetThreadCurrentPriority(), r = sceKernelChangeThreadPriority(me, 176);
+    LOGI("vita", "a helper: %s, priority %d -> %d (%#x)", name, was, sceKernelGetThreadCurrentPriority(), (unsigned)r);
 }

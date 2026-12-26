@@ -8,10 +8,10 @@
 #include <stdio.h>
 #include <string.h>
 
-#define FIELDS(F) F(GameView, mainMenuUI) F(GameView, gameSaves) F(MainMenuUI, loadWorldUI) F(LoadWorldUI, playButton) F(LoadWorldUI, optionsButton) F(LoadWorldUI, state) F(LoadWorldUI, gameSave) \
+#define FIELDS(F) F(GameView, mainMenuUI) F(GameView, gameSaves) F(MainMenuUI, loadWorldUI) F(MainMenuUI, settingsButton) F(MainMenuUI, timeCrystalButton) F(MainMenuUI, moreGamesButton) F(LoadWorldUI, playButton) F(LoadWorldUI, optionsButton) F(LoadWorldUI, state) F(LoadWorldUI, gameSave) \
     F(LoadWorldUI, cache) F(LoadWorldUI, windowInfo) F(MJView, frame) F(MJButton, backgroundTexture) F(MJButton, backgroundSelectedTexture)
 FIELDS(DECLARE_FIELD)
-static bool g_ok;
+static bool g_ok, g_away;
 static void *g_view, *g_load, *g_button;         // GameView; the LoadWorldUI our button belongs to; the button
 static void *(*g_class)(const char *);
 static char (*g_add)(void *, void *, void *, const char *);
@@ -58,11 +58,17 @@ static void look_at(void *menu) {
     if (load != g_load) { if (g_button) SEND(g_button, "release"); g_button = NULL; g_load = load; }                                      // the menu is made anew after each world
     if (g_load) lay_out();
 }
+static void others_away(void *menu, bool away);
 void world_menu_made(void *menu) { if (g_ok) look_at(menu); }
 void world_menu_tick(const Scene *s) {
     if (!g_ok) return;
     g_view = s->view;
-    look_at(s->view && !s->world ? AT(void *, s->view, GameView_mainMenuUI) : NULL);
+    void *menu = s->view && !s->world ? AT(void *, s->view, GameView_mainMenuUI) : NULL;
+    look_at(menu);
+    static void *of;                             // the menu whose buttons are away
+    const bool away = menu && backups_open();
+    if (of != menu) { of = NULL; g_away = false; }
+    if (away != g_away && menu) { others_away(menu, away); g_away = away; of = menu; }
 }
 
 // ---- it is drawn with its neighbour, and gets its fingers -------------------------------------------------------------------------
@@ -75,6 +81,30 @@ static bool ours(void *self) { return g_button && self == g_load && AT(int, self
 static char start(void *self, void *cmd, uint32_t x, uint32_t y) { return g_touch[0](self, cmd, x, y) | (ours(self) ? (char)(YES(g_button, "startTouch:", x, y) != 0) : 0); }
 static char move(void *self, void *cmd, uint32_t x, uint32_t y) { if (ours(self)) SEND(g_button, "moveTouch:", x, y); return g_touch[1](self, cmd, x, y); }
 static char end(void *self, void *cmd, uint32_t x, uint32_t y) { if (ours(self)) SEND(g_button, "endTouch:", x, y); return g_touch[2](self, cmd, x, y); }
+
+void world_menu_changed(void) {                  // a world is another one than before, under the same ID
+    if (!g_ok || !g_view) return;
+    SEND(g_view, "populateGameSaves");
+    void *menu = AT(void *, g_view, GameView_mainMenuUI);
+    if (menu) SEND(menu, "gameSavesChanged");
+}
+// While the backups are shown, only the picture of the world and its name stay: the page and the buttons around it are away.
+typedef struct { float m[16] __attribute__((aligned(8))); } Matrix;       // GLKMatrix4, as the game passes it
+static void (*g_page)(void *, void *, uint32_t, Matrix) __attribute__((pcs("aapcs")));
+static void __attribute__((pcs("aapcs"))) page(void *self, void *cmd, uint32_t dt, Matrix m) { if (!g_away) g_page(self, cmd, dt, m); }      // -[LoadWorldUI renderFrame:projectionMatrix:]
+static void others_away(void *menu, bool away) {
+    void *const b[3] = { AT(void *, menu, MainMenuUI_settingsButton), AT(void *, menu, MainMenuUI_timeCrystalButton), AT(void *, menu, MainMenuUI_moreGamesButton) };
+    static char were[3];
+    for (int i = 0; i < 3; i++) if (b[i]) { if (away) were[i] = (char)YES(b[i], "hidden"); SEND(b[i], "setHidden:", away || were[i]); }
+}
+
+static void (*g_migrate)(void *, void *);
+static void migrate(void *self, void *cmd) {     // -[MainMenuUI migrateCurrentWorldToCustomRules]: there is no way back from that but a backup
+    char id[80];
+    void *load = AT(void *, self, MainMenuUI_loadWorldUI), *save = load ? AT(void *, load, LoadWorldUI_gameSave) : NULL;
+    if (save && strlen(value(save, "saveID", id, sizeof id)) == 32) LOGI("worlds", "custom rules: %s", backups_before_rules(id) ? "a backup is made first" : "NO backup could be made");
+    g_migrate(self, cmd);
+}
 
 void world_menu_added(const char *id) {
     char name[80], other[80], fresh[80];
@@ -114,5 +144,7 @@ bool world_menu_setup(uintptr_t app) {
     static void *const with[3] = { (void *)start, (void *)move, (void *)end };
     for (int i = 0; i < 3; i++) *(void **)&g_touch[i] = so_hook_arm_keep(app + at[i], with[i]);
     g_spots_button = after;
+    if (*(const uint32_t *)(app + 0x7f6428) >> 16 == 0xe92d) *(void **)&g_page = so_hook_arm_keep(app + 0x7f6428, (void *)page);
+    if (*(const uint32_t *)(app + 0xa0d060) >> 16 == 0xe92d) *(void **)&g_migrate = so_hook_arm_keep(app + 0xa0d060, (void *)migrate); else LOGW("worlds", "not the code expected; no backup before custom rules");
     return g_ok = g_touch[0] && g_touch[1] && g_touch[2];
 }

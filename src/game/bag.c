@@ -382,25 +382,27 @@ int bag_take_new(const Scene *s, void *pieces) {
     return went;
 }
 // Select, with a chest: all that is in the baskets goes into it. The slots themselves are what he works with and stay; only when
-// there was nothing in the baskets, the stacks of which the chest already has some go from there as well (never tools).
+// there was nothing in the baskets, the stacks of which the chest already has some go from there as well (never tools). With the option "same
+// items" only what the chest already has some of goes in.
 static int store_all(const Scene *s) {
     int types[MOST], n = 0, went = 0, tried = 0;
     void *all = slots_of(s, CHEST);
+    for (int8_t i = 0, c = (int8_t)count_of(all); i < c && n < MOST; i++) { int t = type_at(s, (Place){ CHEST, i, -1 }); if (t) types[n++] = t; }
     for (int8_t i = 1; i < SLOTS; i++) for (int8_t part = 0; part < PARTS && is_basket(s, (Place){ OWN, i, -1 }); part++) {
         Place p = { OWN, i, part };
         if (!amount(s, p)) continue;
         tried++;
         g.type = type_at(s, p);
+        if (g_layout.store == STORE_SAME) { bool has = false; for (int k = 0; k < n && !has; k++) has = types[k] == g.type; if (!has) continue; }
         went += move(s, p, (Place){ CHEST, ANY, -1 }, FULL);
     }
-    for (int8_t i = 0, c = (int8_t)count_of(all); i < c && n < MOST; i++) { int t = type_at(s, (Place){ CHEST, i, -1 }); if (t) types[n++] = t; }
     for (int8_t i = 1; i < SLOTS && !tried; i++) {
         Place p = { OWN, i, -1 };
         int t = is_basket(s, p) ? 0 : type_at(s, p);
         if (!t || (amount(s, p) == 1 && g_stacks && !g_stacks(t, 0, 0))) continue;
         for (int k = 0; k < n; k++) if (types[k] == t) { g.type = t; went += move(s, p, (Place){ CHEST, ANY, -1 }, FULL); break; }
     }
-    say(went ? "" : tried ? "THE CHEST IS FULL" : "NOTHING IN YOUR BASKETS TO STORE");
+    say(went ? "" : g_layout.store == STORE_SAME ? "NOTHING THAT IS ALREADY IN THIS CHEST" : tried ? "THE CHEST IS FULL" : "NOTHING IN YOUR BASKETS TO STORE");
     return went;
 }
 static void drop(const Scene *s, Place p, int n) {
@@ -802,7 +804,7 @@ void bag_hints(void) {
     if (with_all) hint(PAD_SQUARE, "All items");
     hint(PAD_L, NULL);
     hint(PAD_R, with_all ? "Other kind" : chest ? "Other side" : g.at.side == HEADS ? "Items" : "Blockheads");
-    if (chest) hint(PAD_SELECT, "Store all"); else if (n > 0 && g.at.side == OWN) hint(PAD_SELECT, "Throw out");
+    if (chest) hint(PAD_SELECT, g_layout.store == STORE_SAME ? "Store same items" : "Store all"); else if (n > 0 && g.at.side == OWN) hint(PAD_SELECT, "Throw out");
     hint(PAD_CIRCLE, "Close");
 }
 

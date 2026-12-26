@@ -1,4 +1,5 @@
 #include "autosave.h"
+#include "hud.h"
 #include "ground.h"
 #include "objc.h"
 #include "pack.h"
@@ -208,7 +209,8 @@ void autosave_tick(void *controller) {
     if (g_asked) { g_asked = false; pack_forget(); }
     const uint32_t idle = since(input, t);
     bool playing = idle < RESTING_MS;
-    if (t - saved < (playing ? g_autosave_ms : RESTING_MS) && !(input != settled && idle > SETTLED_MS && t - saved > 6000) && !(g_more_waits && t - saved > 12000)) return;
+    if (t - saved < (playing ? g_autosave_ms : RESTING_MS) && !(input != settled && idle > SETTLED_MS && t - saved > 6000) && !(g_more_waits && t - saved > 12000) && !g_hud_save) return;
+    g_hud_save = false;
     if (g_step == NOT_YET) { with_light(world); g_step = PACK; }
     if (g_step == PACK) {                        // the changed squares are packed by another processor, while the game goes on
         if (!pack_ahead(world)) return;

@@ -7,6 +7,7 @@
 #include "light.h"
 #include "pack.h"
 #include "page.h"
+#include "sky.h"
 #include "touch_buttons.h"
 #include "../core/log.h"
 #include "../loader/so_loader.h"
@@ -20,6 +21,7 @@ static void world_dealloc(void *self, void *cmd) {
     bag_forget();
     touch_buttons_forget();
     page_forget();
+    sky_forget(self);
     g_dealloc(self, cmd);
     light_world_gone(self);
 }

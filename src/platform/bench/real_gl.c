@@ -286,7 +286,7 @@ void __wrap_glClear(unsigned m) { g_fake_gl.clears++; check("before clear", m, 0
 // BH_PICK=1: the smaller copies of the largest textures as vitaGL made them until 0.5.0: every second pixel, instead of the average of four
 static const uint32_t *g_px;
 static int g_pw, g_ph;
-static void tex_image(unsigned t, int l, int f, int w, int h, int b, unsigned fm, unsigned ty, const void *p) { g_px = p; g_pw = w; g_ph = h; glTexImage2D(t, l, f, w, h, b, fm, ty, p); }
+static void tex_image(unsigned t, int l, int f, int w, int h, int b, unsigned fm, unsigned ty, const void *p) { g_px = p; g_pw = w; g_ph = h; glTexImage2D(t, l, f, w, h, b, fm, ty, p); if (!l && ((w & (w - 1)) || (h & (h - 1)))) { glTexParameteri(t, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(t, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE); } }
 static void generate_mipmap(unsigned t) {
     glGenerateMipmap(t);
     if (!getenv("BH_PICK") || !g_px || (g_pw <= 1024 && g_ph <= 1024)) return;

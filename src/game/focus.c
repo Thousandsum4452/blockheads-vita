@@ -99,6 +99,15 @@ static bool light(void *view) {
     for (unsigned i = 0; i < sizeof names / sizeof *names; i++) if (!strcmp(c, names[i])) return true;
     return false;
 }
+// The game takes a tap in the world while such a window is open as "put the window away" and nothing else, so the first X was lost: with something
+// to eat in his hand it planted nothing, it only closed his needs. Before X does its work they go.
+void focus_clear(const Scene *s) {
+    void *all = s->ui ? AT(void *, s->ui, UIManager_uiViews) : NULL;
+    for (int i = 0, c = g_ok ? count_of(all) : 0; i < c; i++) {
+        void *v = item_at(all, i);
+        if (AT(char, v, GameUIView_displayed) && (passive(s, v) || light(v)) && YES(v, "canDismiss") && !YES(v, "stopBlockheadInteractingWhenDismissed")) SEND(v, "setDisplayed:", 0);
+    }
+}
 static bool over_head(void *view) {              // the same, and what he can do with what he holds, and the one of his animal
     static const char *const names[] = { "HungerUI", "WearUI", "PetUI" };
     const char *c = class_of(view);
@@ -412,7 +421,9 @@ void focus_light(Scene *s) {                      // the D-pad belongs to the wi
 }
 // The picture just drawn can be another screen than the one of the last tick: a world that opens, for example, and that picture
 // then stays for seconds. So look again.
+static float g_seen_w, g_seen_h;                 // of what is selected: a row at the end of a list is only half there
 static bool drawn_now(Target *t) {
+    g_seen_w = 0;
     if (ui_visible()) {
         UiPlace b[16];
         for (int i = 0, n = ui_buttons(b, 16); i < n; i++) if (b[i].id == t->object && !strcmp(t->owner_class, POPUP)) return true;
@@ -420,7 +431,7 @@ static bool drawn_now(Target *t) {
     }
     const Spot *p = strcmp(t->owner_class, POPUP) ? spot_of(t->object) : NULL;
     if (!p || p->kind != t->kind || p->world || p->shown <= 0) return false;
-    t->x = p->x; t->y = p->y; t->w = p->w; t->h = p->h; t->cx = p->cx; t->cy = p->cy; t->shown = p->shown;
+    t->x = p->x; t->y = p->y; t->w = p->w; t->h = p->h; t->cx = p->cx; t->cy = p->cy; t->shown = p->shown; g_seen_w = p->vw; g_seen_h = p->vh;
     return true;
 }
 static bool anything_now(void) {
@@ -432,6 +443,8 @@ static bool anything_now(void) {
 bool focus_draw(void) {
     if (!g.on || !g.at.object || !drawn_now(&g.at)) return !hints_for_menu() || anything_now();
     float l = fmaxf(g.at.x, 0), t = fmaxf(g.at.y, 0), r = fminf(g.at.x + g.at.w, 960), b = fminf(g.at.y + g.at.h, 544);
+    if (g_seen_w > 0) { l = fmaxf(l, g.at.cx - g_seen_w / 2); r = fminf(r, g.at.cx + g_seen_w / 2); t = fmaxf(t, g.at.cy - g_seen_h / 2); b = fminf(b, g.at.cy + g_seen_h / 2); }
+    if (r - l < 12 || b - t < 12) return true;
     overlay_glow(l + 3, t + 3, r - l - 6, b - t - 6, 0xffffe070u, 0.45f + 0.55f * pulse());
     return true;
 }

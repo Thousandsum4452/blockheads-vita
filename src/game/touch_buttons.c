@@ -129,7 +129,7 @@ void touch_buttons_tick(const Scene *s, bool playing) {
     if (!g_ok) return;
     if (s) { quit_buttons(s); g_scene = *s; } else g_scene.wui = NULL;
     bool chest = false, open = playing && on() && !creative_open() && bag_touch_open(s, &chest);
-    g_there[ALL] = open && creative_world();
+    g_there[ALL] = open && chest && creative_world();                     // without a chest the hand opens it by itself
     g_there[STORE] = open && chest;
     g_there[THROW] = open;
     if (open) find_room(s, chest); else g_throwing = false;
@@ -146,7 +146,7 @@ static void (*g_before)(const float *, float);   // what else is drawn there
 static void front(const float m[16], float dt) {
     if (g_before) g_before(m, dt);
     if (!g_scene.wui || creative_open()) return;
-    static const char *const words[BUTTONS] = { "ALL ITEMS", "STORE ALL", "THROW AWAY" };
+    static const char *const words[BUTTONS] = { "CREATIVE", "STORE ALL", "THROW AWAY" };
     for (int i = 0; i < BUTTONS; i++) {
         if (!g_there[i]) continue;
         const char *t = i == STORE && plat_ms() < g_stored_until ? g_stored : i == THROW && g_throwing ? "DONE" : words[i];

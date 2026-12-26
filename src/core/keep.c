@@ -22,6 +22,7 @@ static void write_it(const Job *j) {
     if (!ok) LOGW("files", "%s could not be written", j->path);
 }
 static void *writer(void *unused) {
+    plat_helper_thread("small files");
     (void)unused;
     for (;;) {
         pthread_mutex_lock(&g_m);

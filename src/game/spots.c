@@ -35,7 +35,7 @@ static void seen(void *view, SpotKind kind, const float *m) {
     Spot *s = &g_list[g_now][g_n[g_now]];
     void *owner = AT(void *, view, MJControl_target);
     const char *action = AT(const char *, view, MJControl_action);
-    *s = (Spot){ .object = view, .owner = owner, .owner_class = owner ? class_of(owner) : "", .action = action ? action : "", .kind = kind, .x = left, .y = top, .w = right - left, .h = bottom - top, .cx = (l + r) / 2, .cy = (t + b) / 2, .enabled = AT(char, view, MJControl_enabled) && !AT(char, view, MJView_ignoreEvents), .world = g_in_world };
+    *s = (Spot){ .object = view, .owner = owner, .owner_class = owner ? class_of(owner) : "", .action = action ? action : "", .kind = kind, .x = left, .y = top, .w = right - left, .h = bottom - top, .vw = r - l, .vh = b - t, .cx = (l + r) / 2, .cy = (t + b) / 2, .enabled = AT(char, view, MJControl_enabled) && !AT(char, view, MJView_ignoreEvents), .world = g_in_world };
     s->shown = r > l && b > t ? (r - l) * (b - t) / (s->w * s->h) : 0;
     if (s->shown <= 0.02f) return;
     if (kind == SPOT_CHOICES) { s->choices = count_of(AT(void *, view, MJSegmentedControl_titles)); s->chosen = AT(int, view, MJSegmentedControl_selectedIndex); }
@@ -60,8 +60,10 @@ RENDER(render_choices, SPOT_CHOICES)
 RENDER(render_color, SPOT_COLOR)
 
 static void (*g_world_front)(void *, void *, uint32_t), (*g_world_mid)(void *, void *, uint32_t, uint32_t, uint32_t, uint32_t, int);
+bool (*g_spots_hide)(void);
 static void world_front(void *self, void *cmd, uint32_t dt) {             // -[WorldUI renderFrontItems:]
     float t;
+    if (g_spots_hide && g_spots_hide()) return;
     memcpy(&t, &dt, 4);
     g_in_world = true;
     g_world_front(self, cmd, dt);
@@ -69,6 +71,7 @@ static void world_front(void *self, void *cmd, uint32_t dt) {             // -[W
     if (g_spots_front) { float m[16]; memcpy(m, g_world_m, sizeof m); g_spots_front(m, t); }
 }
 static void world_mid(void *self, void *cmd, uint32_t dt, uint32_t x, uint32_t y, uint32_t pinch, int paused) {                 // -[WorldUI render:translation:pinchScale:paused:]
+    if (g_spots_hide && g_spots_hide()) return;
     g_in_world = true;
     g_world_mid(self, cmd, dt, x, y, pinch, paused);
     g_in_world = false;

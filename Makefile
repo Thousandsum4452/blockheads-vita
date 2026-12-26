@@ -8,7 +8,7 @@ TITLE_ID   = BLKH00001
 APP_NAME   = blockheads-vita
 APP_SHORT  = Blockheads Vita
 APP_TITLE  = Blockheads Vita
-APP_VER    = 01.04
+APP_VER    = 01.12
 VITASDK   ?= /usr/local/vitasdk
 PREFIX     = $(VITASDK)/bin/arm-vita-eabi
 CC         = $(PREFIX)-gcc
@@ -58,7 +58,7 @@ build/param.sfo: Makefile
 	@mkdir -p build
 	$(BIN)/vita-mksfoex -s TITLE_ID=$(TITLE_ID) -s APP_VER=$(APP_VER) -s STITLE="$(APP_SHORT)" -d ATTRIBUTE2=12 "$(APP_TITLE)" $@
 
-# The icon and the start page: the pictures of the game in own-look/ (Majic Jungle Software, used with permission). Without that folder: our own art in sce_sys.
+# The icon and the start page: the pictures of the game in own-look/ (Majic Jungle Software). Without that folder: our own art in sce_sys.
 LOOK_ICON = $(firstword $(wildcard own-look/icon0.png) sce_sys/icon0.png)
 LOOK_BG = $(firstword $(wildcard own-look/bg.png) sce_sys/livearea/contents/bg.png)
 LOOK_START = $(firstword $(wildcard own-look/startup.png) sce_sys/livearea/contents/startup.png)

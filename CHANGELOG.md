@@ -2,6 +2,55 @@
 
 Every version up to 0.9.0 was made in three days, 22 to 24 December 2026.
 
+## 0.11.2
+
+Menus
+- The new menus answer at once. They are drawn by the graphics chip now, as the game's own menus are.
+- They have the sounds and the movement of the game's own buttons.
+- New pictures of the Vita's buttons, and a softer edge around the hints at the bottom.
+
+Repaired
+- Switching "Classic look" off inside a world no longer closes the game. The new look comes when you are back in the main menu.
+- A locked time of day stays what it is everywhere in the world. It could be night at a locked morning in some parts of it.
+
+## 0.11.1
+
+Repaired
+- Stick speed can be changed with the buttons.
+- "Standard" on the Controls screen brings the arrows on the screen back.
+- With food in his hand, the first press of X already counts.
+- A tap just above the arrows on the screen works. Their touch area was much larger than what you see.
+- A world can no longer be opened while a backup of it is being put back.
+- "Noon" when it is noon already no longer skips a day.
+
+Smoother
+- Work in the background lets the game go first, which should shorten the small stop at every save.
+- Small sounds are read while a world loads, not the first time they are heard.
+- Pictures of windows take up to 30 MB less video memory, and are drawn quicker.
+
+## 0.11.0
+
+Menus
+- Options in the look of the game: audio, video, cheats, time and weather, and custom rules in worlds that have them. The Controls screen has the same look, and the pop-ups and the help too. The wheel in the main menu opens them as well.
+- A new backup menu, step by step. You can go back to a backup now: your world becomes as it was then, and how it is now is saved first. A backup is made by itself before a world gets custom rules.
+- Search in the chest with every item.
+
+For films, or just for a nice view
+- Time of day and weather for each world, with a lock. A time-lapse of a day in 20 seconds.
+- No HUD: nothing on the screen but the world. Hold SELECT and press START.
+- A film camera: slow, even, and it stays where you leave it. Hold SELECT and press Triangle.
+
+Small helps
+- An info line at the top: clock, battery, place, the way to the portal, pictures a second.
+- Button hints that go away by themselves.
+- STORE ALL can put in only what the chest already has some of.
+- The world is saved when the battery is nearly empty.
+
+Repaired
+- The game could stop with a crash after Classic look was switched, because the large pictures were in memory twice.
+- A custom rule you changed while creative mode was on was lost when you switched creative mode off.
+- The glow of a selected row no longer lies over the title of a list.
+
 ## 0.10.4
 
 By touch and with buttons
@@ -13,8 +62,8 @@ By touch and with buttons
 
 New look
 - Button hints with new signs, on a blue bar, with a choice how transparent they are.
-- The icon, logo and background of the game, used with the permission of its creator.
-- A page with credits. Clammy_VI is artist and contributor.
+- The icon, logo and background of the game.
+- A page with credits. Artist: Clammy_VI.
 - The whole number of crystals on the character page.
 
 ## 0.10.3

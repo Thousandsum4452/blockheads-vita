@@ -209,6 +209,7 @@ static void tex_image(GLenum target, GLint level, GLint kind, GLsizei w, GLsizei
     bh_vgl_smaller = level == 0 && g_smaller;
     glTexImage2D(target, level, kind, w, h, border, format, type, px);
     bh_vgl_smaller = 0;
+    if (level == 0 && ((w & (w - 1)) || (h & (h - 1)))) { glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE); }                          // its own size (trim.c): its last row must not mix with its first
     if (level == 0) g_smaller = false;
     waited(WAIT_TEXTURES, t);
     if (large) LOGI("gl", "a picture of %dx%d took %u ms to the graphics chip", w, h, (unsigned)((plat_us() - t) / 1000));

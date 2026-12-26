@@ -32,6 +32,7 @@ static bool work(const Job *j) {
     return true;
 }
 static void *writer(void *unused) {
+    plat_helper_thread("saving");
     pthread_mutex_lock(&g_m);
     for (;;) {
         while (!g_first) pthread_cond_wait(&g_more, &g_m);
