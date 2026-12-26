@@ -19,6 +19,9 @@ void plat_flush_code(void *addr, size_t n);
 void *plat_alloc_exec(size_t size);       // page-aligned memory the game writes code into and runs (block trampolines)
 void *plat_big_alloc(size_t size);        // zeroed memory outside the heap, for a few very large blocks
 void plat_big_free(void *p, size_t size);
+void *plat_spare_alloc(size_t size);      // one block for a moment, from memory that is nobody's in a world: the graphics library's, or the system's. NULL: none
+void plat_spare_free(void *p);
+unsigned plat_video_free_mb(void);
 uintptr_t plat_image_area(void);          // first address for libraries (they follow each other)
 
 // ---- folders and time ---------------------------------------------------------------------------

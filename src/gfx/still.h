@@ -15,6 +15,10 @@ void still_draw_arrays(unsigned mode, int first, int count);
 void still_draw_elements(unsigned mode, int count, unsigned type, const void *idx);
 void still_bound(unsigned array, unsigned element);                       // the buffers the game has bound now
 void still_forget(void);                         // somebody else has used the graphics library
+typedef struct { uint16_t on; unsigned reads, array, element; } StillState;
+StillState still_state(void);                    // what the game has switched on and bound
+void still_state_is(StillState s);
+void still_switches(void);                       // tells the graphics library which arrays are switched on (the first four, more the game has not)
 unsigned still_now(void);                        // the number of this picture
 uint32_t still_sum(const char *p, uint32_t bytes);                         // a sum over memory; p at a multiple of 4
 void still_picture(void);                        // once a picture

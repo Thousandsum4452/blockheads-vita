@@ -315,6 +315,17 @@ void still_array(unsigned i, bool on) {
 void still_buffer_gone(unsigned b) { for (int i = 0; b && i < NATTR; i++) { if (g_want[i].buffer == b) g_want[i].buffer = 0, g_want[i].p = NULL; if (g_have[i].buffer == b) g_have[i].n = 0; } }
 void still_bound(unsigned array, unsigned element) { g_array = array; g_element = element; }
 void still_forget(void) { memset(g_have, 0, sizeof g_have); }
+StillState still_state(void) {
+    StillState s = { 0, g_reads, g_array, g_element };
+    for (int i = 0; i < NATTR; i++) if (g_want[i].on) s.on |= (uint16_t)(1u << i);
+    return s;
+}
+void still_state_is(StillState s) {
+    g_reads = s.reads; g_array = s.array; g_element = s.element;
+    g_ready = 0;
+    for (int i = 0; i < NATTR; i++) { g_want[i].on = s.on >> i & 1; if (g_want[i].on && g_want[i].n) g_ready |= 1u << i; }
+}
+void still_switches(void) { for (unsigned i = 0; i < 4; i++) if (g_want[i].on) glEnableVertexAttribArray(i); else glDisableVertexAttribArray(i); }
 static void told_draw(int count) {               // bench: BH_SENT=PICTURE also lists its draws
     if (!g_tell_at || g_now != g_tell_at || !bench_who_draws) return;
     char who[400] = "";

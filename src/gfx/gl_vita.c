@@ -4,6 +4,8 @@
 #include "effects.h"
 #include "lean.h"
 #include "measure.h"
+#include "../game/behind.h"
+#include "queue.h"
 #include "turn.h"
 #include "../game/camera.h"
 #include "../android/bionic.h"
@@ -70,7 +72,31 @@ void gfx_show(void) {
     else if (t > again) { if (again) { glFinish(); empty = true; } else again = t + 12000000; }
 }
 unsigned gfx_video_free_mb(void) { return (unsigned)(vglMemFree(VGL_MEM_VRAM) >> 20); }
+unsigned plat_video_free_mb(void) { return gfx_video_free_mb(); }
 unsigned gfx_main_free_mb(void) { return (unsigned)(vglMemFree(VGL_MEM_RAM) >> 20); }
+
+// A block of 16 MB for a moment (platform.h). vitaGL took all 26 MB of the memory that is in one piece when it started, and this game leaves nearly
+// all of that empty. Then video memory, when the pictures that are about to come (54 MB) fit beside it. Its memory belongs to the drawing thread.
+typedef struct { size_t size; void *p; int from; } Spare;
+static Spare g_spare_block;
+static void spare_get(void *a) {
+    Spare *s = a;
+    const unsigned all = (unsigned)(vglMemFree(VGL_MEM_PHYCONT) >> 20), video = (unsigned)(vglMemFree(VGL_MEM_VRAM) >> 20);
+    s->from = 1;
+    if ((s->p = vglAlloc((uint32_t)s->size, VGL_MEM_PHYCONT)) == NULL && video >= 72) { s->from = 2; s->p = vglAlloc((uint32_t)s->size, VGL_MEM_VRAM); }
+    LOGI("gl", "a block of %u MB: %s (free in one piece %u MB, video %u MB)", (unsigned)(s->size >> 20), !s->p ? "none" : s->from == 1 ? "from the memory in one piece" : "from video memory", all, video);
+}
+static void spare_give(void *a) { vglFree(((Spare *)a)->p); }
+void *plat_spare_alloc(size_t size) {
+    g_spare_block = (Spare){ .size = size };
+    gq_call(spare_get, &g_spare_block);
+    if (!g_spare_block.p) { g_spare_block.from = 3; g_spare_block.p = plat_big_alloc(size); }
+    return g_spare_block.p;
+}
+void plat_spare_free(void *p) {
+    if (g_spare_block.from == 3) plat_big_free(p, g_spare_block.size); else gq_call(spare_give, &g_spare_block);
+    g_spare_block.p = NULL;
+}
 
 // ---- shaders ---------------------------------------------------------------------------------------------------
 // Two of the game's shaders are correct for phones and wrong for the Vita's compiler: a variable may not be made from a texture
@@ -155,6 +181,7 @@ void gfx_effects(void (*progress)(int done, int all)) {
     snprintf(path, sizeof path, "%s/shaders", plat_data_dir());
     effects_prepare(path, make_effect, progress);
     g_turn = gfx_measure(path, &(Measure){ link_texts, as_always, turned });
+    if (!g_behind_off && !gfx_measure_sky(&(Measure){ link_texts, as_always, NULL })) g_behind_off = true;
 }
 static void validate_program(GLuint p) { (void)p; }        // vitaGL has none; the game ignores the result
 

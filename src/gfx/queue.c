@@ -150,8 +150,64 @@ static inline Entry *entry(uint32_t bytes) {            // so many after the Ent
 }
 static uint32_t g_pending;                       // bytes copied for a draw that is not written yet: they stay in the ring until it is done, so they may never fill it
 static inline void written(const Entry *e) { if (g_check > 0) check_written(e); g_w += e->size; if (g_w - g_told >= TELL) tell(); }
+// ---- tapes ---------------------------------------------------------------------------------------------------------------
+// The same entries as in the ring, in memory of their own, with the copies they point to. Playing one is a single entry in the ring. Its memory is
+// used again when the picture it was last played in is on the screen.
+#define TAPES 256
+struct GqTape { uint8_t *mem; uint32_t room, size, busy, born; bool used, played, spoiled; int nids; };             // small: all of them are looked through for a free one
+static struct GqTape g_tapes[TAPES], *g_tape;    // g_tape: being written
+#define IDS 40
+static uint32_t g_tape_id[TAPES][IDS];           // what each uses: textures, buffers, programs
+bool g_tape_takes_all;                           // the bench only (behind.c)
+static uint32_t g_gone[256], g_ngone;            // the last things given back
+enum { A_TEXTURE = 1u << 30, A_BUFFER = 2u << 30, A_PROGRAM = 3u << 30 };
+void glBindTexture(unsigned, unsigned); void glBindBuffer(unsigned, unsigned); void glUseProgram(unsigned); void glDeleteProgram(unsigned); void glBindFramebuffer(unsigned, unsigned);
+void glDeleteBuffers(int, const unsigned *); void glDeleteTextures(int, const unsigned *); void glBufferData(unsigned, long, const void *, unsigned);
+void glTexImage2D(unsigned, int, int, int, int, int, unsigned, unsigned, const void *); void glTexSubImage2D(unsigned, int, int, int, int, int, unsigned, unsigned, const void *);
+void glDrawArrays(unsigned, int, int); void glDrawElements(unsigned, int, unsigned, const void *); void glDrawRangeElements(unsigned, unsigned, unsigned, int, unsigned, const void *);
+void glVertexAttribPointer(unsigned, int, unsigned, unsigned char, int, const void *);
+#define WHAT(f) ((Call *)(uintptr_t)(f))
+static Call *g_not_again[24], *g_no_state[48];   // what does not go on a tape; what leaves nothing behind that others count on
+static int g_nnot_again, g_nno_state;
+static bool among_calls(Call *const *l, int n, Call *fn) { for (int i = 0; i < n; i++) if (l[i] == fn) return true; return false; }
+static void gone(uint32_t kind, int n, const unsigned *id) { for (int i = 0; i < n; i++) g_gone[g_ngone++ & 255] = kind | id[i]; }
+static void play_tape(GqWord mem, GqWord size, GqWord what) {              // on the thread that draws
+    const uint8_t *p = (const uint8_t *)(uintptr_t)mem;
+    for (uint32_t at = 0; at < size;) {
+        const Entry *e = (const Entry *)(const void *)(p + at);
+        if (e->fn && (what == TAPE_ALL || !among_calls(g_no_state, g_nno_state, e->fn))) run(e->fn, e->n, e->a);
+        at += e->size;
+    }
+}
+bool gq_tape_runs(void) { return g_tape != NULL; }
+unsigned gq_tape_size(const GqTape *t) { return t->size; }
+static void put_out(GqTape *t, int what);
+static void tape_stop(void) {                    // something cannot wait: what is on the tape goes first, and the rest directly
+    GqTape *t = g_tape;
+    g_tape = NULL;
+    put_out(t, TAPE_ALL);
+    t->used = false;
+}
+static Entry *tape_entry(uint32_t bytes) {
+    const uint32_t size = ((uint32_t)sizeof(Entry) + bytes + 15) & ~15u;
+    if (g_tape->size + size > g_tape->room) { tape_stop(); return NULL; }
+    Entry *e = (Entry *)(void *)(g_tape->mem + g_tape->size);
+    e->size = size;
+    g_tape->size += size;
+    return e;
+}
 static void post(void *fn, int n, const GqWord *a, bool last) {
     if (!g_on) { run((Call *)fn, (uint32_t)n, a); return; }
+    if (fn == (void *)glDeleteProgram) gone(A_PROGRAM, 1, a);
+    if (g_tape && !g_tape_takes_all && among_calls(g_not_again, g_nnot_again, (Call *)fn)) tape_stop();         // others may count on it at once: new contents, something given back
+    if (g_tape) {
+        Entry *t = tape_entry((uint32_t)n * 4);
+        if (t) {
+            t->fn = (Call *)fn; t->n = (uint16_t)n; t->last = last;
+            for (int i = 0; i < n; i++) t->a[i] = a[i];
+            return;
+        }
+    }
     Entry *e = entry((uint32_t)n * 4);
     e->fn = (Call *)fn; e->n = (uint16_t)n; e->last = last;
     for (int i = 0; i < n; i++) e->a[i] = a[i];
@@ -161,6 +217,10 @@ void gq_post(void *fn, int n, const GqWord *a) { post(fn, n, a, false); }
 void gq_draw(void *fn, int n, const GqWord *a) { post(fn, n, a, true); g_pending = 0; }
 const void *gq_keep(const void *p, size_t n) {
     if (!g_on) return p;
+    if (g_tape) {
+        Entry *t = tape_entry((uint32_t)n + 4);
+        if (t) { t->fn = NULL; t->n = 1; memcpy((uint8_t *)t + 16, p, n); return (uint8_t *)t + 16; }
+    }
     if (n + g_pending > AT_ONCE * 2 || n > AT_ONCE) return NULL;
     Entry *e = entry((uint32_t)n + 4);           // 12 bytes of Entry and 4 make 16
     e->fn = NULL;
@@ -187,14 +247,63 @@ static void answer(GqWord ask) {
     q->result = ((W (*)(W, W, W, W, W, W, W, W, W))q->fn)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]);
 }
 static void ask(Ask *q) {
+    if (g_tape) tape_stop();
     gq_post((void *)answer, 1, (const GqWord[]){ (GqWord)(uintptr_t)q });
     g_use.asked++;
     until(all_done, g_w);
 }
 void gq_call(void (*what)(void *), void *arg) { if (!g_on) what(arg); else ask(&(Ask){ .what = what, .arg = arg }); }
-void gq_wait(void) { if (g_on) until(all_done, g_w); }
+void gq_wait(void) { if (g_tape) tape_stop(); if (g_on) until(all_done, g_w); }
+static void put_out(GqTape *t, int what) {
+    t->busy = g_wanted + 1;                      // shown so many: this one was among them
+    t->played = true;
+    if (t->size) gq_post((void *)play_tape, 3, (const GqWord[]){ (GqWord)(uintptr_t)t->mem, t->size, (GqWord)what });
+}
+bool gq_tape_begin(int room) {
+    if (!g_on || g_tape) return false;
+    GqTape *best = NULL;
+    const uint32_t shown = __atomic_load_n(&g_shown, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < TAPES; i++) {            // the smallest free one that is large enough; else one without memory
+        GqTape *t = &g_tapes[i];
+        if (t->used || (t->played && (int32_t)(shown - t->busy) < 0) || (t->mem && t->room < (uint32_t)room)) continue;
+        if (!best || (t->mem && (!best->mem || t->room < best->room))) best = t;
+    }
+    if (!best) return false;
+    if (!best->mem) { if (!(best->mem = memalign(16, (size_t)room))) return false; best->room = (uint32_t)room; }
+    best->used = true; best->played = best->spoiled = false; best->size = 0; best->nids = 0; best->born = g_ngone;
+    g_tape = best;
+    return true;
+}
+GqTape *gq_tape_end(bool again) {
+    GqTape *t = g_tape;
+    if (!t) return NULL;                         // tape_stop() was there
+    if (again) {
+        uint32_t *ids = g_tape_id[t - g_tapes];
+        for (uint32_t at = 0; at < t->size && !t->spoiled;) {
+            const Entry *e = (const Entry *)(const void *)(t->mem + at);
+            const uint32_t id = e->fn == WHAT(glBindTexture) ? A_TEXTURE | e->a[1] : e->fn == WHAT(glBindBuffer) ? A_BUFFER | e->a[1] : e->fn == WHAT(glUseProgram) ? A_PROGRAM | e->a[0] : 0;
+            int i = 0;
+            while (i < t->nids && ids[i] != id) i++;
+            if (id && i == t->nids) { if (t->nids == IDS) t->spoiled = true; else ids[t->nids++] = id; }
+            at += e->size;
+        }
+        if (t->spoiled) { tape_stop(); return NULL; }
+    }
+    g_tape = NULL;
+    return t;
+}
+void gq_tape_play(GqTape *t, int what) { put_out(t, what); }
+bool gq_tape_good(const GqTape *t) {
+    if (g_ngone - t->born > 256) return false;
+    const uint32_t *ids = g_tape_id[t - g_tapes];
+    for (uint32_t k = t->born; k != g_ngone; k++) for (int i = 0; i < t->nids; i++) if (ids[i] == g_gone[k & 255]) return false;
+    return true;
+}
+void gq_tape_away(void) { if (g_tape) tape_stop(); }
+void gq_tape_drop(GqTape *t) { if (t) t->used = false; }
 void gq_data(void *fn, int n, const GqWord *a, int at, const void *p, size_t bytes) {
     if (!g_on || !p) { gq_post(fn, n, a); return; }
+    if (fn == (void *)glDeleteTextures) gone(A_TEXTURE, (int)a[0], p); else if (fn == (void *)glDeleteBuffers) gone(A_BUFFER, (int)a[0], p);
     const bool alone = !g_pending;               // nothing waits for a draw: these bytes are free again after this call
     const void *q = gq_keep(p, bytes);
     if (!q) { Ask k = { .fn = (Call *)fn }; memcpy(k.a, a, (size_t)n * 4); ask(&k); return; }
@@ -216,6 +325,7 @@ void gq_gen(bool texture, int n, unsigned *to) { // numbers for buffers are aske
 }
 void gq_swap(void (*show)(void)) {
     if (!g_on) { show(); return; }
+    if (g_tape) tape_stop();
     gq_post((void *)shown, 1, (const GqWord[]){ (GqWord)(uintptr_t)show });
     g_wanted++;
     const uint64_t t = plat_us();
@@ -290,6 +400,15 @@ void gq_setup(const SymEntry *const *tables, int n, const SymEntry *const *ours,
         g_ncalls++;
     }
     sym_override_table(out);
+    static Call *const again[] = { WHAT(glDeleteTextures), WHAT(glDeleteBuffers), WHAT(glDeleteProgram), WHAT(glBufferData), WHAT(glTexImage2D), WHAT(glTexSubImage2D), WHAT(glBindFramebuffer) };
+    static Call *const drawn[] = { WHAT(glDrawArrays), WHAT(glDrawElements), WHAT(glDrawRangeElements), WHAT(glVertexAttribPointer) };
+    for (size_t i = 0; i < sizeof again / sizeof *again; i++) g_not_again[g_nnot_again++] = again[i];
+    for (size_t i = 0; i < sizeof drawn / sizeof *drawn; i++) g_no_state[g_nno_state++] = drawn[i];
+    for (int i = 0; i < g_ncalls; i++) {         // the names the game knows may be functions of ours
+        const char *n = g_calls[i].name;
+        if ((!strncmp(n, "glDelete", 8) || !strcmp(n, "glBufferData") || !strcmp(n, "glBufferSubData") || !strncmp(n, "glTexImage", 10) || !strncmp(n, "glTexSubImage", 13) || !strcmp(n, "glBindFramebuffer")) && g_nnot_again < 24) g_not_again[g_nnot_again++] = (Call *)g_calls[i].fn;
+        if ((!strncmp(n, "glUniform", 9) || !strncmp(n, "glDraw", 6) || !strcmp(n, "glClear")) && g_nno_state < 48) g_no_state[g_nno_state++] = (Call *)g_calls[i].fn;
+    }
 }
 void gq_report(void);
 void gq_report(void) {                           // bench: what the game asks for in the middle of a picture

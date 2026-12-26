@@ -59,7 +59,8 @@ static void premultiply(uint32_t *p, int n) {    // rounds as the original does
     }
 }
 
-uint8_t *png_read(uint8_t *file, size_t bytes, int *pw, int *ph) {
+uint8_t *png_read(uint8_t *file, size_t bytes, int *w, int *h) { return png_read_to(file, bytes, w, h, malloc, free); }
+uint8_t *png_read_to(uint8_t *file, size_t bytes, int *pw, int *ph, void *(*get)(size_t), void (*give)(void *)) {
     static const uint8_t mark[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
     if (bytes < 57 || memcmp(file, mark, 8) || big(file + 8) != 13 || memcmp(file + 12, "IHDR", 4)) return NULL;             // (Apple's own kind has another part first)
     const uint32_t w = big(file + 16), h = big(file + 20);
@@ -74,7 +75,7 @@ uint8_t *png_read(uint8_t *file, size_t bytes, int *pw, int *ph) {
         at += 12 + (size_t)n;
     }
     const size_t row = (size_t)w * 4, all = (row + 1) * h;
-    uint8_t *px = packed > 6 && (file[0] & 15) == 8 && !(file[1] & 32) ? malloc(all) : NULL;
+    uint8_t *px = packed > 6 && (file[0] & 15) == 8 && !(file[1] & 32) ? get(all) : NULL;
     struct libdeflate_decompressor *d = px ? libdeflate_alloc_decompressor() : NULL;
     size_t got = 0;
     bool ok = d && libdeflate_deflate_decompress(d, file + 2, packed - 2, px, all, &got) == LIBDEFLATE_SUCCESS && got == all;               // 2: zlib's own header
@@ -95,7 +96,7 @@ uint8_t *png_read(uint8_t *file, size_t bytes, int *pw, int *ph) {
         }
         if (y) premultiply((uint32_t *)(void *)(to - row), (int)w);         // only now: the next line needed it as it was
     }
-    if (!ok) { free(px); return NULL; }
+    if (!ok) { if (px) give(px); return NULL; }
     premultiply((uint32_t *)(void *)(px + (h - 1) * row), (int)w);
     *pw = (int)w; *ph = (int)h;
     return px;

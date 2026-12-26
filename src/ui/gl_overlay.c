@@ -109,6 +109,21 @@ const SymEntry g_gl_state_syms[] = {
 };
 
 const int *overlay_view(void) { return g_s.view; }
+_Static_assert(sizeof g_s <= sizeof(OverlayState), "OverlayState is too small");
+void overlay_state(OverlayState *to) { memset(to, 0, sizeof *to); memcpy(to, &g_s, sizeof g_s); }
+void overlay_state_is(const OverlayState *s) { memcpy(&g_s, s, sizeof g_s); }
+void overlay_state_tell(void) {
+    for (int i = 0; i < 5; i++) if (i == SCISSOR ? g_s.on[i] || g_s.cutting : g_s.on[i]) glEnable(g_caps[i]); else glDisable(g_caps[i]);
+    glColorMask(g_s.mask[0], g_s.mask[1], g_s.mask[2], g_s.mask[3]);
+    glBlendFuncSeparate(g_s.blend[0], g_s.blend[1], g_s.blend[2], g_s.blend[3]);
+    glViewport(g_s.view[0], g_s.view[1], g_s.view[2], g_s.view[3]);
+    glUseProgram(g_s.program);
+    for (unsigned i = 0; i < 3; i++) { glActiveTexture(TEXTURE0 + i); glBindTexture(TEXTURE_2D, g_s.tex[i]); }
+    glActiveTexture(TEXTURE0 + g_s.unit);
+    glBindBuffer(ARRAY_BUFFER, g_s.array);
+    still_switches();
+    still_forget();
+}
 void overlay_view_is(int x, int y, int w, int h) { g_s.view[0] = x; g_s.view[1] = y; g_s.view[2] = w; g_s.view[3] = h; }       // for the bench, which has a glViewport of its own
 void overlay_game_ui(bool on) {
     for (unsigned i = 0; i < 2; i++) if (on) s_attr_on(i); else s_attr_off(i);

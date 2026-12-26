@@ -5,13 +5,14 @@
 #include "../loader/so_loader.h"
 #include "../ui/ui.h"
 #include <math.h>
+#include <stdio.h>
 
 #define MOST 300
 #define SCREEN_W 960
 #define SCREEN_H 544
 static Spot g_list[2][MOST];
 static int g_n[2], g_now;                        // g_now: the list being made
-static bool g_in_world;
+static bool g_in_world, g_mid;
 static float g_world_m[16];                      // the matrix of the screen around the world
 void (*g_spots_front)(const float *, float);
 
@@ -72,9 +73,9 @@ static void world_front(void *self, void *cmd, uint32_t dt) {             // -[W
 }
 static void world_mid(void *self, void *cmd, uint32_t dt, uint32_t x, uint32_t y, uint32_t pinch, int paused) {                 // -[WorldUI render:translation:pinchScale:paused:]
     if (g_spots_hide && g_spots_hide()) return;
-    g_in_world = true;
+    g_in_world = g_mid = true;
     g_world_mid(self, cmd, dt, x, y, pinch, paused);
-    g_in_world = false;
+    g_in_world = g_mid = false;
 }
 
 typedef struct { float x, y; } Offset;
@@ -89,6 +90,20 @@ void spots_render_slot(void *button, const float m[16], float dt, float dx, floa
     render(button, SEL("renderFrame:projectionMatrix:translationOffset:scale:"), dt, mm, (Offset){ dx, dy }, 1);
     overlay_game_ui(false);
 }
+
+bool spots_around_world(void) { return g_mid; }
+int spots_count(void) { return g_n[g_now]; }
+void spots_check(void *button, const float m[16], int from) {
+    static int said;
+    const int n = g_n[g_now];
+    int at = -1;
+    for (int i = from; i < n; i++) if (g_list[g_now][i].object == button) at = i;
+    seen(button, SPOT_BUTTON, m);
+    const bool one = g_n[g_now] > n;
+    if (one != (at >= 0) || (one && memcmp(&g_list[g_now][n], &g_list[g_now][at], sizeof(Spot)))) if (said++ < 20) printf("SPOTS: %s is noted at another place\n", class_of(button));
+    g_n[g_now] = n;
+}
+void spots_note(void *button, const float m[16]) { seen(button, SPOT_BUTTON, m); }
 
 static bool g_touched;
 void spots_picture_done(void) { g_now ^= 1; g_n[g_now] = 0; g_touched = false; }

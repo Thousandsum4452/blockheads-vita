@@ -217,6 +217,51 @@ static bool measure(const Measure *m) {
     free(px); free(small); free(c);
     return good;
 }
+// ---- the sky behind the ground (src/game/behind.c) -----------------------------------------------------------------------
+// Ground on the left half; then, with a depth range that has no depth, a sky over all of it and half a cloud over that; then something in front.
+static void full(float x0, float x1, float z) {
+    static float at[4][4];
+    const float c[4][4] = { { x0, -1, z, 1 }, { x1, -1, z, 1 }, { x0, 1, z, 1 }, { x1, 1, z, 1 } };
+    memcpy(at, c, sizeof at);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, at);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glFinish();                                  // at[] is used again
+}
+static bool near_to(const uint8_t *p, int r, int g, int b) { return abs(p[0] - r) < 12 && abs(p[1] - g) < 12 && abs(p[2] - b) < 12; }
+static bool sky(const Measure *m) {
+    const unsigned p = m->link("attribute vec4 position;\nuniform mat4 mvp_matrix;\nvoid main() { gl_Position = mvp_matrix * position; }\n", "precision mediump float;\nuniform vec4 tint;\nvoid main() { gl_FragColor = tint; }\n");
+    if (!p) { LOGW("test", "no effect for the sky test"); return false; }
+    glUseProgram(p);
+    glUniformMatrix4fv(glGetUniformLocation(p, "mvp_matrix"), 1, GL_FALSE, g_plain);
+    const int tint = glGetUniformLocation(p, "tint");
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glEnableVertexAttribArray(0);
+    glViewport(0, 0, W, H);
+    glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST); glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDepthFunc(GL_LESS);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glClearColor(1, 0, 1, 1);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glUniform4f(tint, 0.8f, 0, 0, 1); full(-1, 0, 0.997f);
+    glDepthRangef(MEASURE_FAR, MEASURE_FAR); glDepthFunc(GL_LEQUAL);
+    glUniform4f(tint, 0, 0.8f, 0, 1); full(-1, 1, 0.5f);
+    glEnable(GL_BLEND);
+    glUniform4f(tint, 0, 0, 0.4f, 0.5f); full(-1, 1, -0.5f);
+    glDisable(GL_BLEND);
+    glDepthRangef(0, 1); glDepthFunc(GL_LESS);
+    glUniform4f(tint, 0.8f, 0.8f, 0.8f, 1); full(0.5f, 1, 0.998f);
+    uint8_t px[3][4];
+    for (int i = 0; i < 3; i++) glReadPixels(i == 0 ? 200 : i == 1 ? 600 : 850, 272, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px[i]);
+    const bool good = near_to(px[0], 204, 0, 0) && near_to(px[1], 0, 102, 102) && near_to(px[2], 204, 204, 204);
+    glDisable(GL_DEPTH_TEST); glBlendFunc(GL_ONE, GL_ZERO); glClearColor(0, 0, 0, 0);
+    glDisableVertexAttribArray(0);
+    glUseProgram(0);
+    glDeleteProgram(p);
+    LOGI("test", "sky behind the ground: %d,%d,%d | %d,%d,%d | %d,%d,%d: %s", px[0][0], px[0][1], px[0][2], px[1][0], px[1][1], px[1][2], px[2][0], px[2][1], px[2][2], good ? "right" : "WRONG, the sky is painted first");
+    return good;
+}
+bool gfx_measure_sky(const Measure *m) { return sky(m); }
+
 bool gfx_measure(const char *folder, const Measure *m) {
     char path[300], line[80] = "";
     snprintf(path, sizeof path, "%s/measured.txt", folder);

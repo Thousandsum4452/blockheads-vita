@@ -43,5 +43,9 @@ void overlay_sheet_part(int x, int y, int w, int h, const uint32_t *px);
 void overlay_skin(const SkinQuad *q, int n);
 // The square marker: its four corners on the screen (-1..1, in a circle), and how it looks (0 white, 1 yellow, 2 red).
 void overlay_marker(const float corner[4][2], int look);
+typedef struct { int w[40]; } OverlayState;      // the game's OpenGL state, as gl_overlay.c follows it
+void overlay_state(OverlayState *to);
+void overlay_state_is(const OverlayState *s);
+void overlay_state_tell(void);                   // all of it to the graphics library once more
 const int *overlay_view(void);                   // the part of the screen the game draws in at the moment: x, y (from below), w, h
 void overlay_game_ui(bool on);                   // the settings the game has while it draws its own screens

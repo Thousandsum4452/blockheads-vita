@@ -41,5 +41,21 @@ sky_before_picture:
     ldr     r12, [r12]
     bx      r12
     .ltorg
+@ Three places in -[World render:cameraZ:projectionMatrix:pinchScale:] (behind.c): each replaces two instructions that end or begin with a call,
+@ so the registers a call may change are free, and lr is saved by the function.
+    .macro place name
+    .global \name
+    .type \name, %function
+\name:
+    bl      \name\()_c
+    mov     r0, #1                          @ behind_end stands for "movw r0, #1" too; the code after the others sets r0 itself
+    ldr     r12, =g_\name\()_next
+    ldr     r12, [r12]
+    bx      r12
+    .ltorg
+    .endm
+    place   behind_from
+    place   behind_end
+    place   behind_show
 
 .section .note.GNU-stack,"",%progbits

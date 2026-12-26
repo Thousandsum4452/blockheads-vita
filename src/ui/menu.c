@@ -232,9 +232,11 @@ static void paint_item(const Item *it) {
         skin_arrow(it->x + it->w - 27, it->y + it->h / 2, 7, 1);
     } else if (it->text) skin_fit(it->x + it->w / 2, middle, it->text, size, 1, words, it->w - 14);
 }
+// "PAUSED - ..." is for a world; the same menus open from the main menu, where nothing is paused
+static const char *title_of(const Menu *m) { return g_menu_alone && g_menu_alone() && !strncmp(m->title, "PAUSED - ", 9) ? m->title + 9 : m->title; }
 static void paint_one(const Menu *m, int at, bool top) {
     static Item it[MENU_ITEMS];
-    if (m->title) skin_window(m->x, TOP, m->w, HIGH, m->title);
+    if (m->title) skin_window(m->x, TOP, m->w, HIGH, title_of(m));
     if (m->paint) m->paint(false);
     const int n = items_of(m, it);
     for (int i = 0; i < n; i++) {

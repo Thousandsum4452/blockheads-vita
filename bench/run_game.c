@@ -217,6 +217,7 @@ int main(int argc, char **argv) {
         if (mi.uordblks + mi.hblkhd > g_peak) g_peak = mi.uordblks + mi.hblkhd;
         if (s % 5 == 4) { FileUse u = bionic_file_use(); GameSpeed g = game_speed(); printf("      card: %u writes (%u KB), %u syncs, %u reads: %u ms, %u on the drawing thread; speed %.1f aim %d work %.1f longest %.0f\n", u.writes, u.kb, u.syncs, u.reads, u.ms, u.drawing_ms, (double)g.fps, g.aim, (double)g.work_ms, (double)g.worst_us / 1000.0); }
         if (s % 5 == 4 && gq_on()) { extern void gq_report(void); static unsigned long was; QueueUse u = gq_use(); const unsigned long d = g_swaps - was; was = g_swaps; if (d) printf("      the queue: %.2f ms a picture on the other thread, %.2f ms waited at the end of one, %.1f questions a picture\n", u.busy_us / 1000.0 / d, u.waited_us / 1000.0 / d, (double)u.asked / d); gq_report(); }
+        if (s % 5 == 4) { typedef struct { unsigned drawn, repeated; } KeptUse; extern KeptUse kept_use(void); KeptUse k = kept_use(); if (k.drawn) { extern void kept_tell(void); kept_tell(); } if (k.drawn) printf("      buttons around the world: %u drawn by the game, %u repeated\n", k.drawn, k.repeated); }
         if (s % 5 == 4) printf("%d s: %lu pictures shown, %lu draws, %lu clears, %lu shaders, %lu textures (%lu KB), heap %zu MB (peak %zu)\n", s + 1, g_swaps, g_fake_gl.draws, g_fake_gl.clears,
             g_fake_gl.shaders, g_fake_gl.textures, g_fake_gl.tex_pixels / 1024, (mi.uordblks + mi.hblkhd) >> 20, g_peak >> 20);
         if (s % 5 == 4 && fake_gl_alive) fake_gl_alive();

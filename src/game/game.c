@@ -10,6 +10,8 @@
 #include "touch_buttons.h"
 #include "fast_png.h"
 #include "trim.h"
+#include "behind.h"
+#include "kept.h"
 #include "farewell.h"
 #include "photo.h"
 #include "faster.h"
@@ -78,6 +80,7 @@ static void *mem_check(void *p, size_t n) {      // says so in the log: the cras
     if (__builtin_expect(!p && n, 0) && said < 10) { said++; LOGE("game", "OUT OF MEMORY: %u KB asked, %u MB in use", (unsigned)(n >> 10), (unsigned)(mallinfo().uordblks >> 20)); }
     return p;
 }
+static void mem_free(void *p) { if (__builtin_expect(p && p == g_fast_png_area, 0)) fast_png_area_back(p); else free(p); }
 static void *mem_malloc(size_t n) {
     if (__builtin_expect(n == g_fast_png_wanted && n, 0)) { void *p = fast_png_lend(n); if (p) return p; }
     return mem_check(malloc(n), n);
@@ -88,11 +91,12 @@ static void *mem_tagged(size_t n, int tag) { (void)tag; return mem_malloc(n); }
 static void *mem_valloc(size_t n) { return memalign(4096, n); }
 static size_t mem_good(size_t n) { return (n + 15) & ~(size_t)15; }
 static size_t mem_usable(void *p) {              // the runtime asks this about any object; constants in a library are not heap: 0
+    if (p && p == g_fast_png_area) return (size_t)2048 * 2048 * 4;
     return !p || so_module_at((uint32_t)(uintptr_t)p) ? 0 : malloc_usable_size(p);
 }
 static int mem_posix(void **out, size_t a, size_t n) { void *p = memalign(a, n); if (!p) return B_ENOMEM; *out = p; return 0; }
 static void hook_memory(const SoModule *v) {
-    const struct { const char *n; void *f; } h[] = { {"__wrap_malloc", mem_malloc}, {"__wrap_free", free}, {"__wrap_calloc", mem_calloc},
+    const struct { const char *n; void *f; } h[] = { {"__wrap_malloc", mem_malloc}, {"__wrap_free", mem_free}, {"__wrap_calloc", mem_calloc},
         {"__wrap_realloc", mem_realloc}, {"__wrap_memalign", memalign}, {"__wrap_valloc", mem_valloc}, {"__wrap_posix_memalign", mem_posix},
         {"__wrap_malloc_usable_size", mem_usable}, {"je_malloc_tagged", mem_tagged}, {"malloc_good_size", mem_good} };
     for (size_t i = 0; i < sizeof h / sizeof h[0]; i++) {
@@ -262,7 +266,7 @@ bool game_load(const GameSetup *s) {
     hook_files(g_mod[0]);
     patches_apply();
     speed_setup();
-    for (int i = 0; i < NLIBS; i++) if (!strcmp(g_libs[i], "Application")) { controls_setup(g_mod[i]->base); parts_setup(g_mod[i]->base); fast_png_setup(g_mod[i]->base); trim_setup(g_mod[i]->base); autosave_setup(g_mod[i]->base); farewell_setup(g_mod[i]->base); photo_setup(g_mod[i]->base); if (!getenv("BH_NOFAST")) { faster_setup(g_mod[i]->base); noise_setup(g_mod[i]->base); light_setup(g_mod[i]->base); things_setup(g_mod[i]->base); names_setup(g_mod[i]->base); stretch_setup(g_mod[i]->base); pack_setup(g_mod[i]->base); stops_setup(g_mod[i]->base); } }
+    for (int i = 0; i < NLIBS; i++) if (!strcmp(g_libs[i], "Application")) { controls_setup(g_mod[i]->base); parts_setup(g_mod[i]->base); fast_png_setup(g_mod[i]->base); trim_setup(g_mod[i]->base); behind_setup(g_mod[i]->base); kept_setup(g_mod[i]->base); autosave_setup(g_mod[i]->base); farewell_setup(g_mod[i]->base); photo_setup(g_mod[i]->base); if (!getenv("BH_NOFAST")) { faster_setup(g_mod[i]->base); noise_setup(g_mod[i]->base); light_setup(g_mod[i]->base); things_setup(g_mod[i]->base); names_setup(g_mod[i]->base); stretch_setup(g_mod[i]->base); pack_setup(g_mod[i]->base); stops_setup(g_mod[i]->base); } }
     set_environment();
     return start_main_thread();
 }
@@ -322,7 +326,18 @@ static void set_interval(int n) {
     LOGI("speed", "aiming at %d pictures a second", 60 / n);
     g_interval = n;
 }
-void game_aim(int fps) { set_interval(fps == 30 ? 2 : 1); }
+// The game looks at its number only when the app starts or wakes up. So after a change it is told to look again (until 0.11.2 the switch in
+// VIDEO OPTIONS did nothing before the Vita had slept or the game was started again). Not while a picture is being made: it sets up a new timer.
+static bool g_new_interval;
+void game_aim(int fps) { const int n = fps == 30 ? 2 : 1; if (n == g_interval || !g_app) return; set_interval(n); g_new_interval = true; }
+static void tell_interval(void) {
+    if (!g_new_interval || !g_view_controller) return;
+    g_new_interval = false;
+    g_clock.due = 0;
+    g_speed = (GameSpeed){ .count = g_speed.count, .aim = 60 / g_interval };
+    g_span_frames = 0; g_busy_us = 0; g_span_from = plat_us();
+    SEND(g_view_controller, "updateFrameInterval");
+}
 void *game_view_controller(void) { return g_view_controller; }   // -[... drawFrame] was last sent to it; NULL before that
 void game_swap_took(uint64_t us) { g_swap_us += us; }
 static void next_picture(void *self) {           // on the timer's own thread, while it fires
@@ -464,6 +479,7 @@ static void deliver(const Input *in) {           // com.apportable.ui.Window.han
     jni_pop_frame();
 }
 void game_tick(void) {
+    const uint64_t t0 = plat_us();
     for (;;) {
         pthread_mutex_lock(&g_in_m);
         bool any = g_in_r != g_in_w;
@@ -474,6 +490,8 @@ void game_tick(void) {
         if (!ours(&in)) deliver(&in);
     }
     ui_typing();
+    tell_interval();
+    took(STOP_INPUT, t0);
     uint64_t t = plat_us();
     controls_tick(g_view_controller);
     took(STOP_BUTTONS, t);

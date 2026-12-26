@@ -24,6 +24,44 @@ static Last *last_of(bool take) {                // this thread's; take: or a fr
     return NULL;
 }
 
+static uint32_t g_main;                          // the thread that opened the place: only it may use it
+// ---- one place for the large pictures (fast_png.h) -------------------------------------------------------------------------------
+#define AREA ((16u << 20) + 4096)                // png_read() needs a byte more for each line
+void *g_fast_png_area;
+static struct { int from; bool used; int uses; } g_area;                   // from: 1 heap, 2 the graphics library's
+bool fast_png_area_open(void) {
+    if (g_fast_png_area) return true;
+    g_main = plat_thread_id();
+    // The heap first: quicker to write in. But only when there is room beside it for the packed file (6 MB) and for the smaller copy (4 MB).
+    const char *want = plat_is_bench() ? getenv("BH_AREA") : NULL;
+    void *p = want ? NULL : malloc(AREA), *file = p ? malloc(6400u << 10) : NULL, *half = file ? malloc(4200u << 10) : NULL;
+    free(half); free(file);
+    g_area.from = 1;
+    if (!half) { free(p); p = want && !strcmp(want, "none") ? NULL : plat_spare_alloc(AREA); g_area.from = 2; }
+    if (p && g_area.from == 2) {                 // and the file still has to go somewhere
+        file = malloc(6400u << 10); half = file ? malloc(4200u << 10) : NULL;
+        free(half); free(file);
+        if (!half) { plat_spare_free(p); p = NULL; }
+    }
+    g_area.used = false; g_area.uses = 0;
+    LOGI("png", "a place for the large pictures: %s", !p ? "none" : g_area.from == 1 ? "in the heap" : "outside the heap");
+    return (g_fast_png_area = p) != NULL;
+}
+void fast_png_area_back(void *p) { (void)p; g_area.used = false; }
+void fast_png_area_close(void) {
+    if (!g_fast_png_area) return;
+    if (g_area.used) { LOGW("png", "the place for the large pictures is still in use; it stays"); return; }                 // asked again later
+    void *p = g_fast_png_area;
+    g_fast_png_area = NULL;
+    if (g_area.from == 1) free(p); else plat_spare_free(p);
+    LOGD("png", "the place was used %d times", g_area.uses);
+}
+static void *area_get(size_t n) {
+    if (g_fast_png_area && !g_area.used && n > 12u << 20 && n <= AREA) { g_area.used = true; g_area.uses++; return g_fast_png_area; }
+    return malloc(n);
+}
+static void area_give(void *p) { if (p == g_fast_png_area && p) fast_png_area_back(p); else free(p); }
+
 // Reads a picture that is plain RGBA (png_read.c); NULL: leave it to the iOS layer. The small ones count too: the six of an animal that comes
 // into view for the first time took the original 60 thousandths of a second.
 uint8_t *fast_png_read(const char *path, int *pw, int *ph) {
@@ -36,7 +74,7 @@ uint8_t *fast_png_read(const char *path, int *pw, int *ph) {
         for (int r = 1; have < st.size && r > 0; have += r > 0 ? (uint32_t)r : 0) {
             r = vfs_read(fd, file + have, st.size - have < 1u << 18 ? st.size - have : 1u << 18);                     // in pieces, for others who read as well
         }
-        if (have == st.size) px = png_read(file, st.size, pw, ph);
+        if (have == st.size) px = plat_thread_id() == g_main ? png_read_to(file, st.size, pw, ph, area_get, area_give) : png_read(file, st.size, pw, ph);
     }
     free(file);
     vfs_close(fd);

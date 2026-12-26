@@ -15,6 +15,7 @@
 #include "shop.h"
 #include "page.h"
 #include "touch_buttons.h"
+#include "warm.h"
 #include "world_menu.h"
 #include "scene.h"
 #include "spots.h"
@@ -677,6 +678,7 @@ static void tick(void *controller) {
     sky_tick(&s);
     look_tick(&s);
     menus_tick(&s);
+    warm_tick(&s);
     world_menu_tick(&s);
     if (controls_screen_open()) { touch_buttons_tick(NULL, false); controls_screen_buttons(s.down, s.pad.held, s.dt); g_mark.visible = false; return; }
     static bool begun;

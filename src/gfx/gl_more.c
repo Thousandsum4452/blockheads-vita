@@ -118,6 +118,8 @@ SFP static void w_glSampleCoverage(float a0, int a1) { (void)a0; (void)a1;  }
 int g_gl_surface_w = 960, g_gl_surface_h = 544;
 static void renderbuffer_parameter(unsigned t, unsigned what, int *v) { (void)t; *v = what == 0x8D42 ? g_gl_surface_w : what == 0x8D43 ? g_gl_surface_h : 0; }
 
+int g_depth_func = 0x0201;                       // GL_LESS, as at the start: what the game last asked for (behind.c puts it back)
+static void w_glDepthFunc(int f) { g_depth_func = f; glDepthFunc(f); }
 const SymEntry g_gl_more_syms[] = {
     SYM(glBindFramebuffer),
     SYM_AS("glBindFramebufferOES", glBindFramebuffer),
@@ -140,7 +142,7 @@ const SymEntry g_gl_more_syms[] = {
     SYM_AS("glDeleteFramebuffersOES", glDeleteFramebuffers),
     SYM(glDeleteRenderbuffers),
     SYM_AS("glDeleteRenderbuffersOES", glDeleteRenderbuffers),
-    SYM(glDepthFunc),
+    SYM_AS("glDepthFunc", w_glDepthFunc),
     SYM(glDepthMask),
     SYM_AS("glDepthRangef", w_glDepthRangef),
     SYM_AS("glDetachShader", w_glDetachShader),

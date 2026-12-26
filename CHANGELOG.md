@@ -2,6 +2,20 @@
 
 Every version up to 0.9.0 was made in three days, 22 to 24 December 2026.
 
+## 0.11.4
+
+Smoother in large bases
+- The buttons around the world (the portraits and your slots) are only drawn anew when something on them changes.
+- The sky is only painted where you can see it. A wall that breaks has the background behind it in the same moment.
+
+Repaired
+- "Classic look" can be switched off everywhere: inside a world and in the main menu, as often as you like. (0.11.3)
+- FPS 30 / 60 works at once while you play. Before, it only counted after a restart. (0.11.3)
+- The short stop after closing a menu is gone, and the first sign opens quicker. (0.11.3)
+- Menus opened from the main menu no longer say "PAUSED". (0.11.3)
+
+If something looks wrong, add a line to `ux0:data/blockheads/settings.txt` and start again: `sky=first` paints the sky as before, `hud=each` draws the buttons as before. Please tell us too.
+
 ## 0.11.2
 
 Menus

@@ -10,3 +10,6 @@ typedef struct {
     bool (*turned)(const uint32_t *px, int w, int h);                      // the same in the chip's own order; NULL: cannot be done
 } Measure;
 bool gfx_measure(const char *folder, const Measure *m);                    // folder/measured.txt keeps the answer. True: turned pictures
+// Is what is painted with this depth, for near and far alike, behind the ground and in front of nothing? Every start, four small draws.
+#define MEASURE_FAR 0.99999f
+bool gfx_measure_sky(const Measure *m);

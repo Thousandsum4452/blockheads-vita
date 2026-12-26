@@ -102,6 +102,16 @@ bool plat_disk_space(const char *path, uint64_t *total, uint64_t *avail) {
 }
 void *plat_big_alloc(size_t n) { void *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); return p == MAP_FAILED ? NULL : p; }
 void plat_big_free(void *p, size_t n) { munmap(p, n); }
+static size_t g_spare_size;
+void *plat_spare_alloc(size_t n) { g_spare_size = n; return plat_big_alloc(n); }
+unsigned plat_video_free_mb(void) {               // BH_ROOM=NUMBER, or a file with a number that can be changed while it runs
+    const char *e = getenv("BH_ROOM");
+    unsigned n = 999;
+    FILE *f = e && *e == '/' ? fopen(e, "r") : NULL;
+    if (f) { if (fscanf(f, "%u", &n) != 1) n = 999; fclose(f); } else if (e) n = (unsigned)atoi(e);
+    return n;
+}
+void plat_spare_free(void *p) { munmap(p, g_spare_size); }
 void plat_exit(int code) { fflush(NULL); _exit(code); }
 
 // Sound on the bench: nothing is heard, but it takes as long as playing would. BENCH_PCM=file keeps what was played.

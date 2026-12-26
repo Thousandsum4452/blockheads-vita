@@ -150,8 +150,32 @@ static void tutorial_tick(unsigned long picture, void *controller) {
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c1);
     printf("TUTORIAL step %d: %.1f ms of the processor\n", k, (double)(c1.tv_sec - c0.tv_sec) * 1e3 + (double)(c1.tv_nsec - c0.tv_nsec) / 1e6);
 }
+// BH_BREAK="PICTURE:EVERY": in the open world, every so many pictures a block near him goes, a back wall goes, or one of the two comes, by the game's own
+// functions. With BH_BEHIND=1 each picture is then made both ways: is the sky there in the picture in which the wall is not?
+static void break_tick(unsigned long picture, void *controller) {
+    static unsigned from, every, n[4];
+    if (!every && (!getenv("BH_BREAK") || sscanf(getenv("BH_BREAK"), "%u:%u", &from, &every) != 2 || !every)) { every = 1; from = ~0u; }
+    if (picture < from || picture % every || !controller) return;
+    g_send = (void *(*)(void *, void *, ...))so_symbol_any("objc_msgSend"); g_send_pos = (void (*)(Pos *, void *, void *))so_symbol_any("objc_msgSend_stret");
+    g_sel = (void *(*)(const char *))so_symbol_any("sel_registerName"); g_tile = (void *(*)(int, int, void *, void *))so_symbol_any("_Z19tileAtWorldPositioniiP9MacroTileP5World");
+    g_world = field(field(controller, "EvolutionViewController.gameView"), "GameView.world");
+    if (!g_world) return;
+    g_wide = *(int *)((char *)g_world + iv("World.worldWidthMacro")) * 32;
+    static Pos at;
+    if (!n[0] && !n[1]) g_send_pos(&at, g_world, SEL("activeBlockheadPos"));
+    const int x = at.x - 7 + (int)(rnd() % 15), y = at.y + (int)(rnd() % 7), what = (int)(rnd() % 4);
+    unsigned char *t = tile(x, y);
+    if (!t || (x == at.x && y <= at.y + 1)) return;
+    n[what]++;
+    if (what == 0) clear(x, y);
+    else if (what == 1) SEND(g_world, "removeBackWallAtPos:removeBlockhead:", ((Pos){ wrapx(x), y }), NULL);
+    else if (what == 2) fill(x, y, 1024 + (int)(rnd() % 6));
+    else { fill(x, y, 1);  clear(x, y); }
+    if ((n[0] + n[1] + n[2] + n[3]) % 50 == 0) printf("BREAK: %u blocks away, %u back walls away, %u blocks put, %u stones put and broken\n", n[0], n[1], n[2], n[3]);
+}
 void heavy_tick(unsigned long picture, void *controller) {
     tutorial_tick(picture, controller);
+    break_tick(picture, controller);
     static int n = -1;
     static bool done;
     if (done || !getenv("BH_HEAVY") || picture < (unsigned long)atol(getenv("BH_HEAVY")) || !controller) return;

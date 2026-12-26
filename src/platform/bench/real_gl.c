@@ -68,19 +68,24 @@ void __real_glViewport(int, int, int, int);
 void __wrap_glViewport(int x, int y, int w, int h) { g_square = w == h; small(&x, &y, &w, &h); __real_glViewport(x, y, w, h); }
 void __real_glScissor(int, int, int, int);
 void __wrap_glScissor(int x, int y, int w, int h) { small(&x, &y, &w, &h); __real_glScissor(x, y, w, h); }
-static bool wanted(unsigned long n) {
+static bool asked(unsigned long n) {
     extern unsigned long g_shot_now __attribute__((weak));
     if (&g_shot_now && n == g_shot_now) return true;
     const char *p = getenv("BH_SHOT");
     while (p && *p) { if (strtoul(p, (char **)&p, 10) == n) return true; if (*p) p++; }
     return false;
 }
+static bool wanted(unsigned long n) {
+    static unsigned long from, to;               // BH_SEE="FROM-TO": all of these are drawn, but not saved
+    if (!to) { to = 1; if (getenv("BH_SEE")) sscanf(getenv("BH_SEE"), "%lu-%lu", &from, &to); }
+    return (n >= from && n < to) || asked(n);
+}
 void real_gl_picture(void) {                     // one is ready
     const unsigned long n = ++g_drawn;
     GLenum e = glGetError();
     if (e) LOGW("real-gl", "picture %lu: OpenGL error %#x", n, e);
     g_screen_fbo = g_fbo;
-    bool save = wanted(n);
+    bool save = asked(n);
     g_draw = wanted(n + 1);
     if (!save) return;
     static unsigned char px[960 * 544 * 4];
@@ -210,6 +215,38 @@ static void cost_end(int n) {
     for (int i = 0; i < len; i++) { int kind = 0; glGetShaderiv(sh[i], 0x8B4F, &kind); if (kind != 0x8B30) continue; text[0] = 0; glGetShaderSource(sh[i], sizeof text, NULL, text); for (const char *p = text; *p; p++) h = h * 31 + (unsigned char)*p; }
     printf("COST %u us, %d corners, program %d %08x, blend %d %#x %#x, depth %d %#x write %d, fbo %u, %s\n", us, n, prog, h, glIsEnabled(0x0BE2), src, dst, glIsEnabled(0x0B71), func, mask, g_fbo, still_from_memory() ? "memory" : "buffer");
 }
+// BH_BEHIND=1 (src/game/behind.c): the same picture made twice
+void bench_same_picture(int which);
+extern const char *bench_same_name;
+const char *bench_same_name;                     // BH_KEPT=2 (src/game/kept.c): a button, once from its tape and once new
+void bench_same_picture(int which) {
+    extern unsigned long g_drawn;
+    extern void __real_glClear(unsigned);
+    static uint8_t *one, *two;
+    static unsigned long pictures, bad;
+    if (skip()) return;
+    if (!one) { one = malloc((size_t)(g_w * g_h * 4)); two = malloc((size_t)(g_w * g_h * 4)); }
+    if (!which) { glDepthMask(1); glClearColor(1, 0, 1, 1); __real_glClear(0x4100); return; }
+    glReadPixels(0, 0, g_w, g_h, 0x1908, 0x1401, which == 1 ? one : two);
+    if (which == 1) return;
+    if (getenv("BH_BEHIND") && !asked(g_drawn + 1)) g_draw = false;        // the rest of this picture is not looked at
+    unsigned long d = 0; int most = 0, x = 0, y = 0;
+    for (int i = 0; i < g_w * g_h * 4; i++) if (i % 4 != 3 && one[i] != two[i]) { d++; if (abs(one[i] - two[i]) > most) { most = abs(one[i] - two[i]); x = i / 4 % g_w; y = g_h - 1 - i / 4 / g_w; } }
+    pictures++; bad += d > 0;
+    if (d) for (int k = 0; k < 2; k++) { FILE *f = fopen(k ? "/tmp/bh-two.ppm" : "/tmp/bh-one.ppm", "wb"); fprintf(f, "P6 %d %d 255\n", g_w, g_h); for (int r = g_h - 1; r >= 0; r--) for (int c = 0; c < g_w; c++) fwrite((k ? two : one) + (r * g_w + c) * 4, 1, 3, f); fclose(f); }
+    unsigned long sky = 0; for (int i = 0; i < g_w * g_h; i++) sky += two[i * 4] != 255 || two[i * 4 + 1] || two[i * 4 + 2] != 255;
+    static unsigned long holes; holes += (unsigned long)(g_w * g_h) - sky;
+    if (bench_same_name) {
+        static unsigned long n[2], b[2], at_most[2];
+        const int k = !strcmp(bench_same_name, "a slot");
+        n[k]++; b[k] += d > 0; if (d > at_most[k]) at_most[k] = d;
+        if (k && d) printf("BH_KEPT: picture %lu: a slot differs: %lu values, at most by %d (at %d,%d)\n", g_drawn, d, most, x, y);
+        if ((n[0] + n[1]) % 200 == 0) printf("BH_KEPT: %lu of %lu slots differed; %lu of %lu portraits, at most %lu values\n", b[1], n[1], b[0], n[0], at_most[0]);
+        return;
+    }
+    if (sky < (unsigned long)(g_w * g_h)) { int v[4]; glGetIntegerv(0x0BA2, v); printf("BH_BEHIND: picture %lu has %lu pixels nobody painted; framebuffer %u (the screen is %u), view %d,%d %dx%d\n", g_drawn, (unsigned long)(g_w * g_h) - sky, g_fbo, g_screen_fbo, v[0], v[1], v[2], v[3]); }
+    if (d || pictures % 25 == 0 || !getenv("BH_SEE")) printf("BH_BEHIND: picture %lu: %lu values different, at most by %d (at %d,%d); so far %lu of %lu pictures; %lu pixels not painted (so far %lu)\n", g_drawn, d, most, x, y, bad, pictures, (unsigned long)(g_w * g_h) - sky, holes);
+}
 static void twins(unsigned m, int n, unsigned t, const void *at, bool elements);
 void __wrap_glDrawElements(unsigned m, int n, unsigned t, const void *i) {
     const bool buffer = !still_from_memory();
@@ -329,7 +366,7 @@ static bool turned(const uint32_t *px, int w, int h) {
     return true;
 }
 static bool as_always(const uint32_t *px, int w, int h) { glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px); glGenerateMipmap(GL_TEXTURE_2D); return true; }
-static void self_test(void) { if (getenv("BH_MEASURE")) printf("BH_MEASURE: %s\n", gfx_measure("/tmp/bh-gl", &(Measure){ link_texts, as_always, turned }) ? "turned" : "as they are"); }
+static void self_test(void) { if (getenv("BH_MEASURE")) printf("BH_MEASURE: sky %d\n", gfx_measure_sky(&(Measure){ link_texts, as_always, NULL })); if (getenv("BH_MEASURE")) printf("BH_MEASURE: %s\n", gfx_measure("/tmp/bh-gl", &(Measure){ link_texts, as_always, turned }) ? "turned" : "as they are"); }
 // The quicker effects (src/gfx/lean.c), explained to this computer. BH_PLAIN=1: the game's own.
 void glShaderSource(unsigned, int, const char *const *, const int *);
 static char *g_plain_text[512];                  // BH_TWIN=1: what the game wanted, for those that are ours

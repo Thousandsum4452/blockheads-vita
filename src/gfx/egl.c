@@ -3,6 +3,7 @@
 #include "queue.h"
 #include "still.h"
 #include "../game/controls.h"
+#include "../game/kept.h"
 #include "../game/game.h"
 #include "../platform/platform.h"
 #include "../ui/ui.h"
@@ -10,6 +11,7 @@
 void (*g_show_picture)(void), (*g_picture_done)(void);
 int egl_swap(void) {
     still_picture();
+    kept_picture();
     controls_draw();
     ui_draw();                                   // the pop-ups go on top
     controls_draw_over();

@@ -74,10 +74,12 @@ static const char g_default[] =
     "# power: auto slows the processor down while the game does not need all of it; full keeps it at full speed\r\npower=auto\r\n\r\n"
     "# drawing: two processors, or one (as it was until 0.10.1; only when pictures go wrong)\r\ndrawing=two\r\n\r\n"
     "# windows: small (their pictures take less memory), or old (only when a window looks wrong)\r\nwindows=small\r\n\r\n"
+    "# sky: behind (only painted where it is seen), or first (only when the sky looks wrong)\r\nsky=behind\r\n\r\n"
+    "# hud: kept (the buttons around the world are only drawn anew when they change), or each (only when they look wrong)\r\nhud=kept\r\n\r\n"
     "# log: normal, or detailed (slower; only when asked for)\r\nlog=normal\r\n";
 
 Settings settings_load(void) {
-    Settings s = { 0, true, false, false, false };
+    Settings s = { .fps = 0, .low_power = true };
     char path[256], line[256];
     snprintf(path, sizeof path, "%s/settings.txt", plat_data_dir());
     FILE *f = fopen(path, "rb");
@@ -91,6 +93,8 @@ Settings settings_load(void) {
         if (!strcmp(key, "fps")) s.fps = !strcmp(val, "60") ? 60 : !strcmp(val, "30") ? 30 : 0;
         if (!strcmp(key, "drawing")) s.one_thread = strcmp(val, "one") == 0;                     // "one": on the game's own thread, as until 0.10.1
         if (!strcmp(key, "windows")) s.old_windows = strcmp(val, "old") == 0;                    // as until 0.11.0 (trim.c)
+        if (!strcmp(key, "sky")) s.sky_first = strcmp(val, "first") == 0;                        // as until 0.11.3 (behind.c)
+        if (!strcmp(key, "hud")) s.hud_each = strcmp(val, "each") == 0;                          // as until 0.11.3 (kept.c)
         if (!strcmp(key, "power")) s.low_power = strcmp(val, "full") != 0;
         if (!strcmp(key, "log")) s.detailed_log = !strcmp(val, "detailed");
     }

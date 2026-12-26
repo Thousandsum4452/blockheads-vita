@@ -21,6 +21,8 @@
 #include "../../game/controls.h"
 #include "../../game/fast_png.h"
 #include "../../game/trim.h"
+#include "../../game/behind.h"
+#include "../../game/kept.h"
 #include "../../game/game.h"
 #include "../../game/photo.h"
 #include "../../game/parts.h"
@@ -50,7 +52,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define APP_VERSION "0.11.2 (alpha)"
+#define APP_VERSION "0.11.4 (alpha)"
 #define SCREEN_W 960
 #define SCREEN_H 544
 
@@ -331,6 +333,8 @@ int main(void) {
     sym_override_table(g_egl_syms);
     sym_override_table(g_gl_vita_syms);
     g_trim_off = set.old_windows;
+    g_behind_off = set.sky_first;
+    g_kept_off = set.hud_each;
     if (!set.one_thread) gq_setup((const SymEntry *const[]){ g_gl_syms, g_gl_more_syms, g_gl_vita_syms }, 3, (const SymEntry *const[]){ g_gl_state_syms }, 1);
     g_show_picture = show_picture;
     g_gfx_programs = programs_ready;
@@ -394,6 +398,8 @@ int main(void) {
             ran = r;
             QueueUse d = gq_use();
             if (gq_on() && d.pictures) LOGI("speed", "drawing on the second processor: %.1f ms a picture; the game waited %.1f ms at the end of one and asked %u things", (double)d.busy_us / 1000.0 / d.pictures, (double)d.waited_us / 1000.0 / d.pictures, d.asked);
+            KeptUse b = kept_use();
+            if (b.drawn + b.repeated) LOGI("speed", "buttons around the world: %.1f a picture drawn by the game, %.1f repeated", (double)b.drawn / n, (double)b.repeated / n);
             GroundUse g = ground_use();
             if (g.built || g.spared) LOGI("speed", "the ground: %u blocks built, %u of them by another processor, %.1f ms each; %u had not changed", g.built, g.aside, g.built ? (double)g.us / 1000.0 / g.built : 0.0, g.spared);
             log_memory("running");

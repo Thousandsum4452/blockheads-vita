@@ -22,6 +22,10 @@ void spots_picture_done(void);                   // the picture is complete: spo
 void spots_touched(void);                        // the game was told of a touch, so its screens may no longer be those of the last picture
 bool spots_true(void);                           // nothing like that since the last picture
 const Spot *spots(int *count);
+int spots_count(void);                           // the bench: so many in this picture until now
+void spots_check(void *button, const float matrix[16], int from);          // the bench: would spots_note() have written what the game's function did?
+bool spots_around_world(void);                   // the game is drawing the buttons that lie around the world (not the front ones)
+void spots_note(void *button, const float matrix[16]);                     // this button is in the picture, although the game's function for it is not called
 const Spot *spot_of(void *object);               // where that one was drawn; NULL: not in the last picture
 // Called at the end of the game's own screens, while things of the same kind can still be drawn with their matrix.
 extern void (*g_spots_front)(const float matrix[16], float dt);

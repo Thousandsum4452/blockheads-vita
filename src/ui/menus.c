@@ -98,8 +98,9 @@ static void video_paint(bool over) {
     static const char *const about[] = { [LOOK] = "THE SMALL PICTURES OF THE FIRST VERSION OF THE GAME.", [PICTURE] = "AUTO MAKES THE PICTURE LESS SHARP ONLY WHEN A WORLD IS TOO HEAVY.", [FPS] = "PICTURES A SECOND. 60: AS MANY AS THE VITA MANAGES. 30 SAVES BATTERY.",
         [BATTERY] = "SLOWS THE PROCESSOR DOWN WHEN THE GAME DOES NOT NEED ALL OF IT.", [IDLE] = "THE GAME PAUSES ITSELF WHEN YOU DO NOTHING FOR SO LONG.", [FILM] = "THE CAMERA GOES SLOWLY AND EVENLY AND STAYS WHERE YOU LEAVE IT.", [NOHUD] = "NO HUD HIDES EVERYTHING. TAP THE TOP LEFT CORNER TO PAUSE." };
     const int at = menu_selected();
-    const char *t = at == LOOK && look_waits() ? "THE NEW LOOK COMES WHEN YOU ARE BACK IN THE MAIN MENU." : at >= LOOK && at <= NOHUD ? about[at] : about[NOHUD];
-    skin_lines(480, 428, 392, t, 15, 18, 1, at == LOOK && look_waits() ? SKIN_YELLOW : SKIN_WHITE, true);
+    const LookState look = look_state();
+    const char *t = at == LOOK && look == LOOK_BUSY ? "ONE MOMENT: THE LARGE PICTURES ARE READ. THIS TAKES ABOUT FIVE SECONDS." : at == LOOK && look == LOOK_WAITS ? "THE NEW LOOK COMES WHEN YOU ARE BACK IN THE MAIN MENU." : at >= LOOK && at <= NOHUD ? about[at] : about[NOHUD];
+    skin_lines(480, 428, 392, t, 15, 18, 1, at == LOOK && look != LOOK_DONE ? SKIN_YELLOW : SKIN_WHITE, true);
 }
 static const Menu g_video = { .title = "PAUSED - VIDEO OPTIONS", .x = 269, .w = 422, .items = video_items, .act = video_act, .paint = video_paint, .first = LOOK };
 
@@ -206,12 +207,15 @@ static const Menu g_options_menu = { .title = "OPTIONS", .x = 269, .w = 422, .it
 static void options_button(void *self, void *cmd, void *button) { (void)cmd; (void)button; g_pause = self; menu_show(&g_options); }                    // -[PauseUI optionsButton:]
 static void wheel(void *self, void *cmd, void *button) { (void)self; (void)cmd; (void)button; g_pause = NULL; menu_show(&g_options_menu); }              // -[MainMenuUI settingsButton:]
 
+static void to_main_menu(void) { void *p = g_pause; menu_close(); if (p) SEND(p, "exitButton:", NULL); }
 void menus_tick(const Scene *s) {
     if (!g_ok) return;
     static int ticks;
     if (s->view && !s->world && ticks <= 30 && ++ticks == 30) skin_open();                      // while nothing happens in the main menu yet: the first menu is there at once
     void *was = g_pause;
     g_pause = s->ui ? AT(void *, s->ui, UIManager_pauseUI) : NULL;
+    if (look_ask() && menu_has(&g_video) && g_pause)
+        menu_ask("CLASSIC LOOK", NULL, "THERE IS NOT ENOUGH FREE MEMORY FOR THE LARGE PICTURES WHILE THIS WORLD IS OPEN. IN THE MAIN MENU THERE IS.\n\nGO THERE NOW? YOUR WORLD IS SAVED FIRST.", "LATER", "MAIN MENU", SKIN_GREEN, to_main_menu);
     if (menu_open() && was && !g_pause) menu_close();                      // the pause menu went away under it
     if (g_rules) {
         void *o = g_pause ? AT(void *, g_pause, PauseUI_optionsUI) : NULL;

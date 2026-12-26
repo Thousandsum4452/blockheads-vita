@@ -25,6 +25,17 @@ QueueUse gq_use(void);                           // since the last call
 unsigned gq_busy_us(void);                       // the other thread's work for the last whole picture
 
 typedef uint32_t GqWord;
+// A tape: calls that are written down apart, to be made later or more than once (behind.c, kept.c). While one runs, nothing goes to the other thread.
+typedef struct GqTape GqTape;
+enum { TAPE_ALL, TAPE_STATE };                   // TAPE_STATE: only what stays afterwards (what is switched on, bound, chosen), nothing is drawn
+bool gq_tape_begin(int room);                    // bytes; false: not now
+GqTape *gq_tape_end(bool again);                 // again: it is to be played more than once. NULL: that cannot be, or it did not fit; then all of it has been drawn already
+void gq_tape_play(GqTape *t, int what);
+bool gq_tape_good(const GqTape *t);              // nothing it uses has been given back since
+void gq_tape_away(void);                         // stop writing: what is on the tape is drawn, and the rest goes the usual way
+void gq_tape_drop(GqTape *t);                    // not needed any more
+bool gq_tape_runs(void);
+unsigned gq_tape_size(const GqTape *t);
 void gq_post(void *fn, int n, const GqWord *a);
 void gq_draw(void *fn, int n, const GqWord *a);  // the same; what gq_keep() copied before it is not needed after it
 void gq_gen(bool texture, int n, unsigned *to);
