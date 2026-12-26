@@ -86,6 +86,35 @@ change('source/misc.c', ('''	vglSetViewport(gxm_context, x_port, x_scale, y_port
 	}
 	vglSetViewport(gxm_context, x_port, x_scale, y_port, y_scale, z_port, z_scale);
 	if (!skip_viewport_override) {'''))
+change('source/utils/glsl_utils.c', # calculations of ours with 16 bits, put before the texts that use them (src/gfx/lean.c)
+    ('void glsl_translator_process(shader *s) {', 'const char *bh_vgl_sums;\nvoid glsl_translator_process(shader *s) {\n\tconst char *bh_sums = bh_vgl_sums && s->type == GL_FRAGMENT_SHADER && strstr(s->source, "gl_FragColor = bh_") ? bh_vgl_sums : "";'),
+    ('	size += strlen(glsl_hdr);\n', '	size += strlen(glsl_hdr) + strlen(bh_sums);\n'),
+    ('	strcat(s->source, glsl_hdr);\n', '	strcat(s->source, glsl_hdr);\n	strcat(s->source, bh_sums);\n'))
+s = open('source/textures.c').read() # a picture in the chip's own order (src/gfx/turn.c): makes room for all its sizes and says where they begin
+open('source/textures.c', 'w').write(s + '''
+void *bh_vgl_turned(int w, int h, int levels) {
+	texture *tex = &texture_slots[texture_units[server_texture_unit].tex_id[0]];
+	uint32_t size = 0;
+	for (int i = 0; i < levels; i++) size += (w >> i) * (h >> i) * 4;
+	void *data = gpu_alloc_mapped_for_gpu(size);
+	if (!data) return NULL;
+	if (tex->status == TEX_VALID) gpu_free_texture_data(tex);
+	tex->mip_count = levels;
+	vglInitSwizzledTexture(&tex->gxm_tex, data, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, w, h, levels);
+	tex->palette_data = NULL;
+	tex->status = TEX_VALID;
+	tex->data = data;
+	tex->last_frame = OBJ_NOT_USED;
+	vglSetTexUMode(&tex->gxm_tex, tex->u_mode);
+	vglSetTexVMode(&tex->gxm_tex, tex->v_mode);
+	vglSetTexMinFilter(&tex->gxm_tex, tex->min_filter);
+	vglSetTexMagFilter(&tex->gxm_tex, tex->mag_filter);
+	vglSetTexMipFilter(&tex->gxm_tex, tex->mip_filter);
+	vglSetTexLodBias(&tex->gxm_tex, tex->lod_bias);
+	vglSetTexMipmapCount(&tex->gxm_tex, tex->use_mips ? tex->mip_count : 0);
+	return data;
+}
+''')
 change('source/tests.c',
     ('''		active_w = DISPLAY_WIDTH;
 		active_h = DISPLAY_HEIGHT;

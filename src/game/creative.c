@@ -1,7 +1,9 @@
 // See creative.h. Main thread only, but for creative_world().
 #include "creative.h"
+#include "round.h"
 #include "bag.h"
 #include "spots.h"
+#include "../core/keep.h"
 #include "../core/log.h"
 #include "../loader/so_loader.h"
 #include "../platform/platform.h"
@@ -38,16 +40,11 @@ static void read_list(void) {
     if (f) fclose(f);
 }
 static void write_list(void) {
-    char path[256], fresh[256];
-    list_path(path, sizeof path, ""); list_path(fresh, sizeof fresh, ".new");
-    FILE *f = fopen(fresh, "wb");
-    if (!f) { LOGW("creative", "the list of worlds could not be written"); return; }
-    fprintf(f, "The worlds with creative mode. Easier to change in the game: pause menu, Controls, Options.\r\n");
-    for (int i = 0; i < g_n; i++) fprintf(f, "%s\r\n", g_ids[i]);
-    bool ok = !ferror(f);
-    ok = fclose(f) == 0 && ok;
-    if (ok) { remove(path); ok = rename(fresh, path) == 0; }
-    if (!ok) LOGW("creative", "the list of worlds could not be written");
+    char path[256], t[256 + WORLDS * (ID + 2)];
+    list_path(path, sizeof path, "");
+    size_t n = (size_t)snprintf(t, sizeof t, "The worlds with creative mode. Easier to change in the game: pause menu, Controls, Options.\r\n");
+    for (int i = 0; i < g_n; i++) n += (size_t)snprintf(t + n, sizeof t - n, "%s\r\n", g_ids[i]);
+    keep_text(path, t);
 }
 static int listed(const char *id) { for (int i = 0; i < g_n; i++) if (!strcmp(g_ids[i], id)) return i; return -1; }
 static bool mark(const char *id, bool on) {      // true: that is a change
@@ -80,7 +77,7 @@ static void gather(void *self, void *cmd) {      // -[Blockhead updateGatherSpee
 }
 void creative_tick(const Scene *s) {
     if (!g_ok) return;
-    if (!s->ui) { if (creative_open()) creative_hide(); return; }
+    if (!s->ui) { creative_hide(NULL); return; }
     if (s->world != g_world) {
         char id[80];
         g_world = s->world;
@@ -154,7 +151,7 @@ enum { ACROSS = 8, ROWS = 6, KEPT = ROWS + 2 };  // KEPT: rows of slots that exi
 #define PANEL_Y 2
 #define TABS (PANEL_Y + 5.0f)
 #define TOP (PANEL_Y + 104.0f)                   // the first row of slots
-#define PANEL_H (104 + ROWS * (int)STEP + 4)
+#define PANEL_H (104 + ROWS * (int)STEP - 2)
 #define FRESH 12                                 // slots that get another item in one picture
 static struct {
     bool open;
@@ -169,6 +166,7 @@ static struct {
     bool mine;                                   // the picker is in his own slots
     int finger, button, touched_tab; float from_y, from_scroll; bool moved;                      // by touch
     bool by_touch, began_by_touch;
+    Box hand;                                    // where the hand of his own slots is
 } g = { .finger = -1 };
 static Scene g_scene;
 static bool on_right(void) { return !g_scene.ui || YES(g_scene.ui, "inventoryIsOnRightOfScreen"); }     // his own slots
@@ -181,7 +179,7 @@ static float most(void) { const int m = rows() - ROWS; return m > 0 ? (float)m :
 bool creative_open(void) { return g.open; }
 bool creative_mine(void) { return g.open && g.mine; }
 void creative_show(const Scene *s, bool by_touch) {
-    if (!g_ok || !g_on || !s->wui || !s->head) return;
+    if (!g_ok || !g_on || !s->wui || !s->head || !YES(s->wui, "uiShouldBeDisplayedForCurrentBlockhead")) return;
     make_list();
     if (!g_things) return;
     if (g.at < g_first[g.page] || g.at >= g_first[g.page + 1]) g.at = g_first[g.page];
@@ -194,14 +192,21 @@ void creative_show(const Scene *s, bool by_touch) {
     if (!bag_on()) game_sound("menuPop.wav", 1);
     LOGI("creative", "the chest is open");
 }
-void creative_hide(void) { if (!g.open) return; g.open = g.mine = false; LOGI("creative", "the chest is closed"); }
+void creative_hide(const Scene *s) {
+    if (!g.open) return;
+    g.open = g.mine = false;
+    LOGI("creative", "the chest is closed");
+    // Opened with a button and then touched: his slots are open because of us, and bag.c no longer knows of them.
+    if (s && s->wui && !bag_on() && !g.began_by_touch) bag_slots_close(s);
+}
 static void close_all(Scene *s) {
-    creative_hide();
+    creative_hide(s);
     if (bag_on()) bag_close(s);
-    else if (!g.began_by_touch) { SEND(s->wui, "setAlwaysDisplayAllSubItems:", 0); SEND(s->wui, "closeAllButtons"); }
     game_sound("click.wav", 0.8f);
 }
+static void buttons_forget(void);
 void creative_forget(void) {
+    buttons_forget();
     g.open = g.mine = false;
     for (int r = 0; r < KEPT; r++) for (int c = 0; c < ACROSS; c++) if (g.slot[r][c]) { SEND(g.slot[r][c], "release"); g.slot[r][c] = NULL; }
     for (int i = 0; i < PAGES; i++) if (g.tab[i]) { SEND(g.tab[i], "release"); g.tab[i] = NULL; }
@@ -212,33 +217,25 @@ void creative_forget(void) {
 
 static void *new_item(int type) { return SEND(SEND(SEND(the_class("InventoryItem"), "alloc"), "initWithType:dataA:dataB:subItems:dynamicObjectSaveDict:", type, 0, 0, NULL, NULL), "autorelease"); }
 static void say(const char *what) { snprintf(g.said, sizeof g.said, "%s", what); g.said_for = 1.6f; }
-// Into one of his seven slots: where some of it is already, else an empty one. When there is none, wherever the game finds room.
+void bench_made(int type, int n) __attribute__((weak));                    // the bench counts what he has; what comes from here and goes back is meant
+// Into his slots, as Triangle does from any other chest (bag.c).
 static void take(const Scene *s, bool stack) {
-    enum { SLOTS = 8, FULL = 99 };
+    enum { FULL = 99 };
     if (g.at < 0 || g.at >= g_things) return;
     const int type = g_thing[g.at].type;
     const bool stacks = !g_stacks || g_stacks(type, 0, 0);
-    int want = stack && stacks ? FULL : 1, went = 0, to = 0;
-    void *all = SEND(s->head, "inventoryItems");
-    for (int i = 1; i < SLOTS && !to && stacks; i++) {
-        void *there = item_at(all, i), *first = item_at(there, 0);
-        const int n = count_of(there);
-        if (first && INT(first, "itemType") == type && n < FULL && g_stacks(type, INT(first, "dataB") & 0xffff, 0)) { to = i; if (want > FULL - n) want = FULL - n; }
-    }
-    for (int i = 1; i < SLOTS && !to; i++) if (!count_of(item_at(all, i))) to = i;
-    for (; went < want; went++) {
-        const bool last = went == want - 1;
-        const int in = INT(s->head, "addItemToInventory:flash:disableWarpCheck:forceSlotIndex:", new_item(type), last, !last, to ? to : -1);
-        if (in < 0) break;
-        if (!to) to = in;
-    }
+    int want = stack && stacks ? FULL : 1, went = 0;
+    void *pieces = SEND(the_class("NSMutableArray"), "array");
+    for (int i = 0; i < want; i++) SEND(pieces, "addObject:", new_item(type));
+    went = bag_take_new(s, pieces);              // gold slots first, then blue ones
+    for (; !went && went < want; went++) if (INT(s->head, "addItemToInventory:flash:disableWarpCheck:forceSlotIndex:", new_item(type), 1, 0, -1) < 0) break;     // wherever else the game finds room
+    if (bench_made) bench_made(type, went);
     if (!went) { say("NO ROOM"); game_sound("littlePop.wav", 0.4f); return; }
     char name[56];
     text_of((went > 1 ? g_names : g_name)(type), name, sizeof name);
     char t[64];
     snprintf(t, sizeof t, "+%d %.50s", went, name);
     say(t);
-    if (to && count_of(item_at(all, to))) bag_hold(s, to, -1);
     game_sound("click.wav", 1);
 }
 
@@ -274,13 +271,15 @@ static void to_mine(const Scene *s) {
 void creative_buttons(Scene *s) {
     g_scene = *s;
     if (g.said_for > 0) g.said_for -= s->dt;
+    if (!bag_hand_box(s, &g.hand)) g.hand.w = 0;
     if (s->down || fabsf(s->pad.lx) + fabsf(s->pad.ly) + fabsf(s->pad.rx) + fabsf(s->pad.ry) > 0.3f) g.by_touch = false;
     if (!g.by_touch && !bag_on()) bag_open(s);
     if (g.by_touch || !bag_on()) g.mine = false;
+    if (g.by_touch) bag_touch_show(s);           // his own slots stay open beside it, whatever he taps there
     const float way = g.goal - g.scroll, by = fminf(1, s->dt * 18);
     g.scroll = fabsf(way) < 0.01f ? g.goal : g.scroll + way * by;
     if (g.mine) {
-        if (!bag_tick(s) || !bag_on()) creative_hide();                      // closed there, or he is busy
+        if (!bag_tick(s) || !bag_on()) creative_hide(s);                     // closed there, or he is busy
         return;
     }
     int dx = 0, dy = 0;
@@ -328,11 +327,11 @@ void creative_hints(void) {
 
 // ---- by touch --------------------------------------------------------------------------------------------------------------------
 // His own slots are the game's: a finger on them is not for us.
-enum { ONE, STACK, CLOSE, BUTTONS };
+enum { ONE, STACK, CLOSE, BUTTONS, HAND = BUTTONS };                       // HAND: his own, above his slots. It opened all of this, and closes it
 #define BUTTON_W 180
-#define BUTTON_H 36
+#define BUTTON_H 40
 #define BUTTON_STEP 191
-#define BUTTONS_Y (PANEL_Y + PANEL_H + 2)
+#define BUTTONS_Y (PANEL_Y + PANEL_H + 1)
 #define BUTTONS_W (BUTTON_STEP * (BUTTONS - 1) + BUTTON_W)
 static int g_do = -1, g_do_at = -1, g_do_tab = -1;                          // for the next tick: a button, a slot or a tab that was tapped
 static int slot_under(TouchPoint p) {
@@ -344,20 +343,20 @@ static int slot_under(TouchPoint p) {
 static int tab_under(TouchPoint p) { const float x = p.x - (left_edge() + 10); return p.y < TABS + SLOT + 3 && x >= 0 && x < PAGES * STEP ? (int)(x / STEP) : -1; }
 static bool his_side(TouchPoint p) { return on_right() ? p.x > left_edge() + PANEL_W + 2 : p.x < left_edge() - 2; }
 bool creative_took(TouchKind kind, TouchPoint p) {
-    static int other = -1;                       // a finger that began on his own slots
-    if (!g.open) { other = -1; return false; }
+    if (!g.open) return false;
     if (kind == TOUCH_DOWN) {
         if (!g.by_touch) { g.by_touch = true; bag_leave(); }
-        if (his_side(p)) { other = p.id; return false; }
+        const bool hand = g.hand.w > 0 && p.x >= g.hand.x && p.x < g.hand.x + g.hand.w && p.y >= g.hand.y && p.y < g.hand.y + g.hand.h;
+        if (his_side(p) && !hand) return false;
         if (g.finger >= 0) return true;
         g.finger = p.id; g.moved = false;
         g.from_y = p.y; g.from_scroll = g.goal; g.button = -1;
-        g.touched_tab = tab_under(p);
+        g.touched_tab = hand ? -1 : tab_under(p);
         for (int i = 0; i < BUTTONS; i++) if (p.x >= left_edge() + (float)(i * BUTTON_STEP) - 4 && p.x < left_edge() + (float)(i * BUTTON_STEP) + BUTTON_W + 4 && p.y >= BUTTONS_Y) g.button = i;
+        if (hand) g.button = HAND;
         return true;
     }
-    if (p.id == other) { if (kind != TOUCH_MOVE) other = -1; return false; }
-    if (p.id != g.finger) return true;
+    if (p.id != g.finger) return false;
     if (kind == TOUCH_MOVE) {
         if (fabsf(p.y - g.from_y) > 14) g.moved = true;
         if (g.moved && g.button < 0 && g.touched_tab < 0) { g.goal = g.from_scroll + (g.from_y - p.y) / STEP; g.goal = g.goal < 0 ? 0 : g.goal > most() ? most() : g.goal; g.scroll = g.goal; }
@@ -371,7 +370,7 @@ bool creative_took(TouchKind kind, TouchPoint p) {
 void creative_touch_tick(Scene *s) {
     if (g_do_tab >= 0 && g_do_tab != g.page) { turn_to(g_do_tab); game_sound("littlePop.wav", 1); }
     if (g_do_at >= 0) { if (g_do_at == g.at) take(s, false); else { g.at = g_do_at; g.said_for = 0; game_sound("littlePop.wav", 1); } }     // once: choose it; again: take one
-    if (g_do == ONE) take(s, false); else if (g_do == STACK) take(s, true); else if (g_do == CLOSE) close_all(s);
+    if (g_do == ONE) take(s, false); else if (g_do == STACK) take(s, true); else if (g_do == CLOSE) close_all(s); else if (g_do == HAND) { close_all(s); bag_slots_close(s); bag_hold(s, 0, -1); }
     g_do = g_do_at = g_do_tab = -1;
 }
 
@@ -427,24 +426,11 @@ static void words(void) {                        // what the picker is on, and w
     if (fresh) memset(bar, 0xff, sizeof bar);
     overlay_picture(OVERLAY_CHEST_BAR, bar, 4, 64, left_edge() + PANEL_W - 15, TOP + (float)(BAR_H - 66) * g.scroll / most(), 0.9f, fresh);
 }
-static void touch_buttons(void) {
-    static uint32_t px[BUTTONS_W * BUTTON_H];
-    static int had = -2;
+static RoundButton g_round[BUTTONS];
+static void buttons_forget(void) { for (int i = 0; i < BUTTONS; i++) round_forget(&g_round[i]); }
+static void touch_buttons(const float m[16], float dt) {
     static const char *const words[BUTTONS] = { "TAKE ONE", "FULL STACK", "CLOSE" };
-    const bool fresh = g.button != had;
-    if (fresh) {
-        had = g.button;
-        memset(px, 0, sizeof px);
-        ui_paint_on(px, BUTTONS_W, BUTTON_H);
-        for (int i = 0; i < BUTTONS; i++) {
-            const float x = (float)(i * BUTTON_STEP);
-            ui_box(x, 0, BUTTON_W, BUTTON_H, 0xffb8c8e8u);
-            ui_box(x + 2, 2, BUTTON_W - 4, BUTTON_H - 4, i == g.button ? 0xff4a78c8u : 0xff1c3c7cu);
-            ui_text(x + 2, 0, BUTTON_W - 4, BUTTON_H, words[i], 18, 1, 0xffffffffu);
-        }
-        ui_paint_on(NULL, 0, 0);
-    }
-    overlay_picture(OVERLAY_TOUCH, px, BUTTONS_W, BUTTON_H, left_edge(), BUTTONS_Y, 1, fresh);
+    for (int i = 0; i < BUTTONS; i++) round_draw(&g_round[i], &g_scene, m, dt, left_edge() + (float)(i * BUTTON_STEP), BUTTONS_Y, BUTTON_W, BUTTON_H, words[i], i == CLOSE ? ROUND_BLUE : ROUND_GREEN, i == g.button);
 }
 static void *new_button(const float m[16]) {     // it lies in the corner of the screen and is drawn somewhere else
     const uint32_t size = bits(40), x = bits(-m[12] / m[0] - 20), y = bits(-m[13] / m[5] - 20);                                         // the middle of the screen
@@ -487,7 +473,7 @@ static void front(const float m[16], float dt) {
     }
     if (!g.mine && bag_carrying()) overlay_glow(left_edge() + 6, TOP, PANEL_W - 12, (float)BAR_H - 6, 0xffff8060u, 0.5f + 0.35f * pulse());
     words();
-    if (g.by_touch) touch_buttons();
+    if (g.by_touch) touch_buttons(m, dt);
 }
 int creative_bench(const Scene *s, int i);
 int creative_bench(const Scene *s, int i) {      // the bench tries them all: takes that one. Its type; -1: there are no more

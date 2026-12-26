@@ -2,6 +2,7 @@
 // environment), VerdeActivity (life cycle) and MainThread (the thread that runs the iOS main()).
 #include "away.h"
 #include "game.h"
+#include "ahead.h"
 #include "autosave.h"
 #include "controls.h"
 #include "creative.h"
@@ -19,7 +20,9 @@
 #include "names.h"
 #include "pack.h"
 #include "stops.h"
+#include "stretch.h"
 #include "patches.h"
+#include "../gfx/queue.h"
 #include "../android/bionic.h"
 #include "../android/vfs.h"
 #include "../core/log.h"
@@ -253,7 +256,7 @@ bool game_load(const GameSetup *s) {
     hook_files(g_mod[0]);
     patches_apply();
     speed_setup();
-    for (int i = 0; i < NLIBS; i++) if (!strcmp(g_libs[i], "Application")) { controls_setup(g_mod[i]->base); parts_setup(g_mod[i]->base); fast_png_setup(g_mod[i]->base); autosave_setup(g_mod[i]->base); farewell_setup(g_mod[i]->base); photo_setup(g_mod[i]->base); if (!getenv("BH_NOFAST")) { faster_setup(g_mod[i]->base); noise_setup(g_mod[i]->base); light_setup(g_mod[i]->base); things_setup(g_mod[i]->base); names_setup(g_mod[i]->base); pack_setup(g_mod[i]->base); stops_setup(g_mod[i]->base); } }
+    for (int i = 0; i < NLIBS; i++) if (!strcmp(g_libs[i], "Application")) { controls_setup(g_mod[i]->base); parts_setup(g_mod[i]->base); fast_png_setup(g_mod[i]->base); autosave_setup(g_mod[i]->base); farewell_setup(g_mod[i]->base); photo_setup(g_mod[i]->base); if (!getenv("BH_NOFAST")) { faster_setup(g_mod[i]->base); noise_setup(g_mod[i]->base); light_setup(g_mod[i]->base); things_setup(g_mod[i]->base); names_setup(g_mod[i]->base); stretch_setup(g_mod[i]->base); pack_setup(g_mod[i]->base); stops_setup(g_mod[i]->base); } }
     set_environment();
     return start_main_thread();
 }
@@ -333,6 +336,7 @@ static void draw_frame(void *self, void *cmd) {
     away_picture(self);
     ((void (*)(void *, void *))g_draw_frame)(self, cmd);
     uint64_t t1 = plat_us(), work = t1 - t0 - (g_swap_us < t1 - t0 ? g_swap_us : 0);
+    if (gq_busy_us() > work) work = gq_busy_us();                          // the drawing thread has more to do than this one
     static uint64_t last;
     stops_picture();
     next_picture(self);
@@ -370,7 +374,7 @@ static void speed_setup(void) {
 // Queued here and given to the game on its own main thread, from MainThread.tick(), which its run loop calls 60 times
 // a second. (A tap can load textures and shaders, and those belong to the thread that draws.)
 typedef struct { uint8_t what, count; bool down, ours; int key; int64_t time; TouchPoint p[8]; } Input;    // what: TouchKind, or 9 = key
-#define NINPUT 64
+#define NINPUT 96                                // the last 24 are only for what ends something
 static Input g_in[NINPUT];
 static unsigned g_in_w, g_in_r;
 static pthread_mutex_t g_in_m = PTHREAD_MUTEX_INITIALIZER;
@@ -380,7 +384,7 @@ static void put_input(const Input *in) {
     pthread_mutex_lock(&g_in_m);
     // A finger that only moved further replaces its last waiting position.
     if (in->what == TOUCH_MOVE && g_in_w != g_in_r && g_in[(g_in_w - 1) % NINPUT].what == TOUCH_MOVE && g_in[(g_in_w - 1) % NINPUT].count == in->count) g_in[(g_in_w - 1) % NINPUT] = *in;
-    else if (g_in_w - g_in_r < NINPUT) g_in[g_in_w++ % NINPUT] = *in;
+    else if (g_in_w - g_in_r < (in->what == TOUCH_UP || in->what == TOUCH_CANCEL || (in->what == 9 && !in->down) ? NINPUT : NINPUT - 24)) g_in[g_in_w++ % NINPUT] = *in;
     else LOGW("game", "input lost: the game did not take any for a while");
     pthread_mutex_unlock(&g_in_m);
 }
@@ -393,10 +397,27 @@ void game_touch(TouchKind kind, const TouchPoint *p, int count) {
 void game_own_touch(TouchKind kind, TouchPoint p) { put_input(&(Input){ .what = (uint8_t)kind, .count = 1, .ours = true, .time = (int64_t)plat_ms(), .p = { p } }); }
 void game_key(int key, bool down) { put_input(&(Input){ .what = 9, .key = key, .down = down, .time = (int64_t)plat_ms() }); }
 
-static bool ours(Input *in) {                    // fingers on our own buttons (touch_buttons.c) are not for the game
-    if (in->ours || in->what > TOUCH_CANCEL) return false;
+// Whose a finger is, is decided where it goes down, and stays so until it is lifted. Something may open or close under it: the game must
+// still hear the end of what it saw begin, or it goes on dragging its view for ever, and must not hear the end of what was not for it.
+// And a finger that was on the world presses nothing in a pop-up that came up meanwhile.
+enum { NOBODY, GAME, OURS, POPUP };
+static uint8_t g_whose[9];                       // the last one: the finger of our buttons
+static bool ours(Input *in) {                    // what is not for the game is done here; true: nothing is left for it
     int n = 0;
-    for (int i = 0; i < in->count; i++) if (!creative_took((TouchKind)in->what, in->p[i]) && !touch_buttons_took((TouchKind)in->what, in->p[i])) in->p[n++] = in->p[i];
+    if (in->what > TOUCH_CANCEL) return false;
+    for (int i = 0; i < in->count; i++) {
+        const TouchPoint p = in->p[i];
+        const TouchKind kind = (TouchKind)in->what;
+        uint8_t *whose = &g_whose[in->ours ? 8 : p.id & 7];
+        const bool front = ui_in_front();        // a system pop-up, or a screen of ours
+        if (kind == TOUCH_DOWN) *whose = front ? POPUP : !in->ours && (creative_took(kind, p) || touch_buttons_took(kind, p)) ? OURS : GAME;
+        else if (*whose == OURS && !creative_took(kind, p)) touch_buttons_took(kind, p);
+        if (*whose == OURS && kind == TOUCH_DOWN) controls_touched();                      // the words about buttons go: they would lie over ours for fingers
+        if (*whose == POPUP && front) ui_touch(kind, p.x, p.y);
+        if (*whose == GAME && front && kind == TOUCH_UP) in->what = TOUCH_CANCEL;
+        if (*whose == GAME && !(front && kind == TOUCH_MOVE)) in->p[n++] = p;
+        if (kind == TOUCH_UP || kind == TOUCH_CANCEL) *whose = NOBODY;
+    }
     in->count = (uint8_t)n;
     return !n;
 }
@@ -406,7 +427,7 @@ static void deliver(const Input *in) {           // com.apportable.ui.Window.han
     static const char w[] = "com/apportable/ui/Window";
     if (in->what == TOUCH_DOWN || in->what == TOUCH_UP || in->what == 9) spots_touched();
     if (in->what == 9) { jni_call_static(w, in->down ? "nativeKeyDown" : "nativeKeyUp", "(IIJI)Z", NULL, in->key, 0, in->time, 0); return; }
-    if (ui_touch(in->what, in->p[0].x, in->p[0].y)) return;
+    if (in->what == TOUCH_UP) ui_touch(in->what, in->p[0].x, in->p[0].y);                   // perhaps on the text of a sign
     if (in->what == TOUCH_DOWN && !in->ours) controls_touched();
     if (in->what != TOUCH_MOVE) for (int i = 0; i < in->count; i++) { const unsigned bit = 1u << (in->p[i].id & 31); if (in->what == TOUCH_DOWN) g_fingers |= bit; else g_fingers &= ~bit; }
     if (in->what == TOUCH_DOWN) for (int i = 0; i < in->count; i++) ui_finger_down(in->p[i].id, in->p[i].x, in->p[i].y);
@@ -448,5 +469,8 @@ void game_tick(void) {
     uint64_t t = plat_us();
     controls_tick(g_view_controller);
     took(STOP_BUTTONS, t);
+    t = plat_us();
     autosave_tick(g_view_controller);
+    ahead_tick(g_view_controller);
+    took(STOP_AHEAD, t);
 }

@@ -26,7 +26,8 @@ static bool g_ok;
 static bool g_playing;                           // a world is open and loaded
 bool autosave_playing(void) { return g_playing; }
 static bool g_asked;                             // a save is on its way
-static bool g_packing;                           // the pieces for the next one are being packed
+static enum { NOT_YET, PACK, PIECES, AGAIN } g_step;                      // what is done for the next one while the game goes on
+bool autosave_busy(void) { return g_step == PIECES; }
 static uint32_t g_input_ms = 1;                  // when the player last did something (0 is never used)
 
 void autosave_input(void) { __atomic_store_n(&g_input_ms, (uint32_t)plat_ms() | 1, __ATOMIC_RELAXED); }
@@ -129,6 +130,64 @@ static void with_light(void *world) {
     }
 }
 
+// ---- ahead of a save -----------------------------------------------------------------------------------------------
+// The game keeps a transaction of its database open all the time and ends it with a save: what was put into it before that is on the card with
+// that save, or not at all. So the pieces a save consists of go into it beforehand, a few milliseconds with every picture, by the game's own
+// functions. When one of them changes after that, the game marks it again, as it does between two saves; and the save itself, which still
+// writes everything that is marked before it ends the transaction, takes it once more. The end stays what it was: one step, and the last one.
+#define LISTS 65                                 // of things, one for each kind; then the squares
+#define PEOPLE 24                                // the Blockheads are saved together, by the save itself
+#define PIECES_US 3000                           // of a picture
+#define FIELDS(F) F(World, databaseEnvironment) F(World, dynamicWorld) F(World, macroTiles) F(World, client) F(World, server) F(DatabaseEnvironment, bulkTransaction) \
+    F(DynamicWorld, dynamicWorldChangedMacroPositions) F(DynamicWorld, worldChangedMacroPositions)
+FIELDS(DECLARE_FIELD)
+static int g_marked[LISTS + 1], g_list;          // how many pieces of each kind there were when this began: each is written once
+static unsigned g_calls, g_pieces;
+static bool pieces_ahead(void *world) {          // called with every picture until it says true
+    static void *(*tile_at)(int, int, void *, void *), *(*push)(void), (*pop)(void *);
+    static int missing = -1;
+    if (missing < 0) {
+        missing = 0;
+        FIELDS(FIND_FIELD)
+        *(void **)&tile_at = so_symbol_any("_Z23macroTileAtMacroPostioniiP9MacroTileP5World");
+        *(void **)&push = so_symbol_any("objc_autoreleasePoolPush"); *(void **)&pop = so_symbol_any("objc_autoreleasePoolPop");
+        if (!tile_at || !push || !pop) missing++;
+        if (missing) LOGW("save", "pieces are not written ahead");
+    }
+    static int never = -1;                       // the bench: BH_NOAHEAD=1, as it was
+    if (never < 0) never = plat_is_bench() && getenv("BH_NOAHEAD") != NULL;
+    if (never || missing || AT(void *, world, World_client) || AT(void *, world, World_server)) return true;
+    void *d = AT(void *, world, World_dynamicWorld), *database = AT(void *, world, World_databaseEnvironment);
+    if (!d || !database) return true;
+    if (!AT(void *, database, DatabaseEnvironment_bulkTransaction)) return ++g_calls > 60;                  // begins with the next picture. Without it every piece would be a save of its own
+    Pieces *things = &AT(Pieces, d, DynamicWorld_dynamicWorldChangedMacroPositions), *squares = &AT(Pieces, d, DynamicWorld_worldChangedMacroPositions);
+    if (g_list < 0) {
+        g_list = 0; g_pieces = 0;
+        for (int k = 0; k <= LISTS; k++) { const Pieces *l = k < LISTS ? things + k : squares; g_marked[k] = k == PEOPLE ? 0 : (int)(l->end - l->first); }
+    }
+    const uint64_t until = plat_us() + PIECES_US;
+    void *pool = push();
+    do {
+        while (g_list <= LISTS && !g_marked[g_list]) g_list++;
+        if (g_list > LISTS) break;
+        Pieces *l = g_list < LISTS ? things + g_list : squares;
+        if (l->first >= l->end) { g_marked[g_list] = 0; continue; }
+        g_marked[g_list]--;
+        const Piece p = l->first[0];             // no longer marked before it is written, so that a mark made meanwhile stays
+        memmove(l->first, l->first + 1, (size_t)((char *)l->end - (char *)(l->first + 1)));
+        l->end--;
+        void *tile = tile_at(p.x, p.y, AT(void *, world, World_macroTiles), world);
+        // Not loaded at this moment: the mark goes back to the end of the list, for the save itself, which does what the game always did with it.
+        if (!tile || (g_list < LISTS ? !((const char *)tile)[2] : !((void *const *)tile)[1])) { *l->end++ = p; continue; }
+        if (g_list < LISTS) SEND(d, "saveDynamicObjectsForMacroTile:objectType:xPos:yPos:", tile, g_list, p.x, p.y);
+        else SEND(world, "savePhysicalBlockForMacroTile:sendReliably:dontSend:onlySaveIfClientsNeedIt:", tile, 1, 0, 0);
+        g_pieces++;
+    } while (plat_us() < until);
+    pop(pool);
+    g_calls++;
+    return g_list > LISTS || g_calls > 300;
+}
+
 void autosave_tick(void *controller) {
     static void *seen;
     static uint32_t saved, settled;              // when it was last asked to save; the input that save came after
@@ -142,7 +201,7 @@ void autosave_tick(void *controller) {
     void *view = *(void **)((char *)controller + *g_view), *world = view ? *(void **)((char *)view + *g_world) : NULL;
     uint32_t t = (uint32_t)plat_ms(), input = __atomic_load_n(&g_input_ms, __ATOMIC_RELAXED);
     g_playing = world && world == seen && *((char *)world + *g_loaded);
-    if (world != seen) { still_nothing(); ground_forget(); pack_forget(); g_asked = g_packing = g_more_waits = false; seen = world; saved = t; settled = input; return; }
+    if (world != seen) { still_nothing(); ground_forget(); pack_forget(); g_asked = g_more_waits = false; g_step = NOT_YET; seen = world; saved = t; settled = input; return; }
     if (!world || !*((char *)world + *g_loaded)) { saved = t; return; }
     int *counter = (int *)(void *)((char *)world + *g_counter);
     if (*counter > NEVER) return;                // asked already; the world takes it with its next step, after a pause for example
@@ -150,10 +209,19 @@ void autosave_tick(void *controller) {
     const uint32_t idle = since(input, t);
     bool playing = idle < RESTING_MS;
     if (t - saved < (playing ? g_autosave_ms : RESTING_MS) && !(input != settled && idle > SETTLED_MS && t - saved > 6000) && !(g_more_waits && t - saved > 12000)) return;
-    if (!g_packing) { with_light(world); g_packing = true; }
-    if (!pack_ahead(world)) return;              // the changed squares are packed first, by another processor, while the game goes on
-    LOGD("save", "the world is saved (%u ms since the last time)", t - saved);
-    g_packing = false;
+    if (g_step == NOT_YET) { with_light(world); g_step = PACK; }
+    if (g_step == PACK) {                        // the changed squares are packed by another processor, while the game goes on
+        if (!pack_ahead(world)) return;
+        g_step = PIECES; g_list = -1; g_calls = 0;
+    }
+    if (g_step == PIECES) {                      // everything that is marked goes into the open transaction
+        if (!pieces_ahead(world)) return;
+        pack_forget();
+        g_step = AGAIN;
+    }
+    if (!pack_ahead(world)) return;              // and the squares that have changed since are packed once more
+    LOGD("save", "the world is saved (%u ms since the last time); %u pieces were written ahead, in %u pictures", t - saved, g_pieces, g_calls);
+    g_step = NOT_YET;
     g_asked = true;
     *counter = NEVER + 1;
     saved = t;

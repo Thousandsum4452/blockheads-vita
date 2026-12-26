@@ -6,72 +6,21 @@
 #include "../loader/symbols.h"
 #include <math.h>
 #include <stddef.h>
+#include <string.h>
 
 void glActiveTexture(unsigned); void glAttachShader(unsigned, unsigned); void glBindAttribLocation(unsigned, unsigned, const char *);
 void glBindBuffer(unsigned, unsigned); void glBindTexture(unsigned, unsigned); void glBlendFunc(unsigned, unsigned);
 void glBlendFuncSeparate(int, int, int, int); void glColorMask(int, int, int, int); void glCompileShader(unsigned);
-unsigned glCreateProgram(void); unsigned glCreateShader(unsigned); void glDeleteTextures(int, const unsigned *); void glDeleteBuffers(int, const unsigned *);
+unsigned glCreateProgram(void); unsigned glCreateShader(unsigned); void glDeleteTextures(int, const unsigned *); void glDeleteBuffers(int, const unsigned *); void glDeleteProgram(unsigned);
 void glDisable(unsigned); void glDisableVertexAttribArray(unsigned); void glDrawArrays(unsigned, int, int);
 void glEnable(unsigned); void glEnableVertexAttribArray(unsigned); void glGenTextures(int, unsigned *); int glGetUniformLocation(unsigned, const char *);
-void glLinkProgram(unsigned); void glShaderSource(unsigned, int, const char *const *, const int *); void glTexParameteri(unsigned, unsigned, int);
+void glLinkProgram(unsigned); void glScissor(int, int, int, int); void glClear(unsigned); void glBindFramebuffer(int, int); void glShaderSource(unsigned, int, const char *const *, const int *); void glTexParameteri(unsigned, unsigned, int);
 void glTexImage2D(unsigned, int, int, int, int, int, unsigned, unsigned, const void *); void glTexSubImage2D(unsigned, int, int, int, int, int, unsigned, unsigned, const void *);
 void glUniform1i(int, int); void glUseProgram(unsigned); void glVertexAttribPointer(unsigned, int, unsigned, unsigned char, int, const void *); void glViewport(int, int, int, int);
 
-#define SCREEN_W 960
-#define SCREEN_H 544
-enum { TEXTURE_2D = 0x0DE1, TEXTURE0 = 0x84C0, ARRAY_BUFFER = 0x8892, ELEMENT_BUFFER = 0x8893, BLEND = 0x0BE2, DEPTH_TEST = 0x0B71, CULL_FACE = 0x0B44, SCISSOR_TEST = 0x0C11, STENCIL_TEST = 0x0B90 };
-
-static struct {
-    unsigned program, array, element, unit, tex[8];
-    int blend[4], mask[4], view[4];
-    bool on[5];                                  // in the order of g_caps
-    bool attr_on[3];
-} g_s = { .blend = { 1, 0, 1, 0 }, .mask = { 1, 1, 1, 1 }, .view = { 0, 0, 960, 544 } };
-static const unsigned g_caps[5] = { BLEND, DEPTH_TEST, CULL_FACE, SCISSOR_TEST, STENCIL_TEST };
-
-static uint16_t g_arrays_of[256];                // for each program the arrays its shader reads, as the game named them; 0: it did not say
-static void s_name_array(unsigned p, unsigned i, const char *name) { if (p < 256 && i < 16) g_arrays_of[p] |= (uint16_t)(1u << i); glBindAttribLocation(p, i, name); }
-static void s_program(unsigned p) { g_s.program = p; still_reads(p < 256 && g_arrays_of[p] ? g_arrays_of[p] : 0xffff); glUseProgram(p); }
-static void s_buffer(unsigned t, unsigned b) { if (t == ARRAY_BUFFER) g_s.array = b; else if (t == ELEMENT_BUFFER) g_s.element = b; glBindBuffer(t, b); still_bound(g_s.array, g_s.element); }
-static void s_del_buffers(int n, const unsigned *b) {
-    for (int i = 0; i < n; i++) { still_buffer_gone(b[i]); if (g_s.array == b[i]) g_s.array = 0; if (g_s.element == b[i]) g_s.element = 0; }
-    glDeleteBuffers(n, b);
-}
-static void s_active(unsigned t) { g_s.unit = t - TEXTURE0; glActiveTexture(t); }
-static void s_texture(unsigned t, unsigned x) { if (t == TEXTURE_2D && g_s.unit < 8) g_s.tex[g_s.unit] = x; glBindTexture(t, x); }
-static void s_del_textures(int n, const unsigned *x) { for (int i = 0; i < n; i++) for (int k = 0; k < 8; k++) if (g_s.tex[k] == x[i]) g_s.tex[k] = 0; glDeleteTextures(n, x); }
-static void cap(unsigned c, bool on) { for (int i = 0; i < 5; i++) if (g_caps[i] == c) g_s.on[i] = on; }
-static void s_enable(unsigned c) { cap(c, true); glEnable(c); }
-static void s_disable(unsigned c) { cap(c, false); glDisable(c); }
-static void s_blend(unsigned a, unsigned b) { g_s.blend[0] = g_s.blend[2] = (int)a; g_s.blend[1] = g_s.blend[3] = (int)b; glBlendFunc(a, b); }
-static void s_blend4(int a, int b, int c, int d) { g_s.blend[0] = a; g_s.blend[1] = b; g_s.blend[2] = c; g_s.blend[3] = d; glBlendFuncSeparate(a, b, c, d); }
-static void s_mask(int a, int b, int c, int d) { g_s.mask[0] = a; g_s.mask[1] = b; g_s.mask[2] = c; g_s.mask[3] = d; glColorMask(a, b, c, d); }
-static void s_view(int x, int y, int w, int h) { g_s.view[0] = x; g_s.view[1] = y; g_s.view[2] = w; g_s.view[3] = h; glViewport(x, y, w, h); }
-static void s_attr_on(unsigned i) { if (i < 3) g_s.attr_on[i] = true; still_array(i, true); }
-static void s_attr_off(unsigned i) { if (i < 3) g_s.attr_on[i] = false; still_array(i, false); }
-static void s_attr(unsigned i, int n, unsigned t, unsigned char norm, int stride, const void *p) {
-    still_pointer(i, n, t, norm, stride, p, g_s.array);
-}
-const SymEntry g_gl_state_syms[] = {
-    SYM_AS("glUseProgram", s_program), SYM_AS("glBindAttribLocation", s_name_array), SYM_AS("glBindBuffer", s_buffer), SYM_AS("glDeleteBuffers", s_del_buffers), SYM_AS("glActiveTexture", s_active),
-    SYM_AS("glBindTexture", s_texture), SYM_AS("glDeleteTextures", s_del_textures), SYM_AS("glEnable", s_enable), SYM_AS("glDisable", s_disable),
-    SYM_AS("glBlendFunc", s_blend), SYM_AS("glBlendFuncSeparate", s_blend4), SYM_AS("glColorMask", s_mask), SYM_AS("glViewport", s_view),
-    SYM_AS("glEnableVertexAttribArray", s_attr_on), SYM_AS("glDisableVertexAttribArray", s_attr_off), SYM_AS("glVertexAttribPointer", s_attr),
-    SYM_AS("glDrawArrays", still_draw_arrays), SYM_AS("glDrawElements", still_draw_elements), SYM_END
-};
-
-const int *overlay_view(void) { return g_s.view; }
-void overlay_view_is(int x, int y, int w, int h) { g_s.view[0] = x; g_s.view[1] = y; g_s.view[2] = w; g_s.view[3] = h; }       // for the bench, which has a glViewport of its own
-void overlay_game_ui(bool on) {
-    for (unsigned i = 0; i < 2; i++) if (on) s_attr_on(i); else s_attr_off(i);
-    if (on) { s_enable(BLEND); s_blend(1, 0x0303); } else s_disable(BLEND);
-}
-
 static unsigned g_prog;
-static bool program(void) {
-    static bool tried;
-    if (tried) return g_prog != 0;
-    tried = true;
+static void make_program(void *unused) {         // on the thread that draws: the real calls, before the names change below
+    (void)unused;
     static const char *const vs = "attribute vec2 pos;\nattribute vec2 uv;\nattribute vec4 tint;\nvarying vec2 at;\nvarying vec4 color;\nvoid main() { at = uv; color = tint; gl_Position = vec4(pos, 0.0, 1.0); }\n";
     static const char *const fs = "precision mediump float;\nvarying vec2 at;\nvarying vec4 color;\nuniform sampler2D pic;\nvoid main() { gl_FragColor = texture2D(pic, at) * color; }\n";
     unsigned v = glCreateShader(0x8B31), f = glCreateShader(0x8B30);
@@ -88,15 +37,96 @@ static bool program(void) {
     glLinkProgram(g_prog);
     glUseProgram(g_prog);
     glUniform1i(glGetUniformLocation(g_prog, "pic"), 0);
+}
+
+#define GQ_NAMES
+#include "../gfx/queue.h"                        // from here on these names write the calls down
+#define SCREEN_W 960
+#define SCREEN_H 544
+enum { TEXTURE_2D = 0x0DE1, TEXTURE0 = 0x84C0, ARRAY_BUFFER = 0x8892, ELEMENT_BUFFER = 0x8893, BLEND = 0x0BE2, DEPTH_TEST = 0x0B71, CULL_FACE = 0x0B44, SCISSOR_TEST = 0x0C11, STENCIL_TEST = 0x0B90 };
+
+static struct {
+    unsigned program, array, element, unit, tex[8];
+    int blend[4], mask[4], view[4];
+    bool on[5];                                  // in the order of g_caps
+    bool attr_on[3];
+    int cut[4], buffer;                          // the game's own scissor; what is drawn into (0: the screen)
+    bool cutting;                                // our scissor is on
+} g_s = { .blend = { 1, 0, 1, 0 }, .mask = { 1, 1, 1, 1 }, .view = { 0, 0, 960, 544 }, .cut = { 0, 0, 960, 544 } };
+static const unsigned g_caps[5] = { BLEND, DEPTH_TEST, CULL_FACE, SCISSOR_TEST, STENCIL_TEST };
+
+#define PROGRAMS 4096
+static uint16_t g_arrays_of[PROGRAMS];                // for each program the arrays its shader reads, as the game named them; 0: it did not say
+static void s_name_array(unsigned p, unsigned i, const char *name) { if (p < PROGRAMS && i < 16) g_arrays_of[p] |= (uint16_t)(1u << i); glBindAttribLocation(p, i, name); }
+// The number is given to another program later, which may read fewer: arrays left over from before may not be memory any more.
+static void s_del_program(unsigned p) { if (p < PROGRAMS) g_arrays_of[p] = 0; glDeleteProgram(p); }
+static void s_program(unsigned p) { g_s.program = p; still_reads(p < PROGRAMS && g_arrays_of[p] ? g_arrays_of[p] : 0xffff); glUseProgram(p); }
+static void s_buffer(unsigned t, unsigned b) { if (t == ARRAY_BUFFER) g_s.array = b; else if (t == ELEMENT_BUFFER) g_s.element = b; glBindBuffer(t, b); still_bound(g_s.array, g_s.element); }
+static void s_del_buffers(int n, const unsigned *b) {
+    for (int i = 0; i < n; i++) { still_buffer_gone(b[i]); if (g_s.array == b[i]) g_s.array = 0; if (g_s.element == b[i]) g_s.element = 0; }
+    glDeleteBuffers(n, b);
+}
+static void s_active(unsigned t) { g_s.unit = t - TEXTURE0; glActiveTexture(t); }
+static void s_texture(unsigned t, unsigned x) { if (t == TEXTURE_2D && g_s.unit < 8) g_s.tex[g_s.unit] = x; glBindTexture(t, x); }
+static void s_del_textures(int n, const unsigned *x) { for (int i = 0; i < n; i++) for (int k = 0; k < 8; k++) if (g_s.tex[k] == x[i]) g_s.tex[k] = 0; glDeleteTextures(n, x); }
+// A list in a window (what a workbench can make) is drawn through a small glViewport, and OpenGL draws nothing outside of that. The Vita's
+// graphics chip does: the pictures at both ends of the list lay over the edges of the window. So a scissor of the same size goes with it.
+enum { SCISSOR = 3 };                            // in g_caps
+static void cut_to_view(void) {
+    int x0 = g_s.view[0] > 0 ? g_s.view[0] : 0, y0 = g_s.view[1] > 0 ? g_s.view[1] : 0, x1 = g_s.view[0] + g_s.view[2], y1 = g_s.view[1] + g_s.view[3];
+    if (x1 > SCREEN_W) x1 = SCREEN_W;
+    if (y1 > SCREEN_H) y1 = SCREEN_H;
+    const bool need = !g_s.on[SCISSOR] && !g_s.buffer && x1 > x0 && y1 > y0 && (x0 > 0 || y0 > 0 || x1 < SCREEN_W || y1 < SCREEN_H);       // one of the game's own is left as it is
+    static int said;
+    if (need && !g_s.cutting && said < 4) { said++; LOGD("gl", "a list is cut to %d,%d %dx%d", x0, y0, x1 - x0, y1 - y0); }
+    if (need) { glScissor(x0, y0, x1 - x0, y1 - y0); if (!g_s.cutting) glEnable(SCISSOR_TEST); }
+    else if (g_s.cutting) { if (!g_s.on[SCISSOR]) glDisable(SCISSOR_TEST); glScissor(g_s.cut[0], g_s.cut[1], g_s.cut[2], g_s.cut[3]); }
+    g_s.cutting = need;
+}
+static void s_scissor(int x, int y, int w, int h) { g_s.cut[0] = x; g_s.cut[1] = y; g_s.cut[2] = w; g_s.cut[3] = h; if (!g_s.cutting) glScissor(x, y, w, h); }
+static void s_into(int t, int b) { glBindFramebuffer(t, b); g_s.buffer = b; cut_to_view(); }
+static void s_clear(unsigned what) { if (g_s.cutting) glDisable(SCISSOR_TEST); glClear(what); if (g_s.cutting) glEnable(SCISSOR_TEST); }      // the size of the view does not count for this one
+static void cap(unsigned c, bool on) { for (int i = 0; i < 5; i++) if (g_caps[i] == c) g_s.on[i] = on; }
+static void s_enable(unsigned c) { cap(c, true); if (c == SCISSOR_TEST) cut_to_view(); glEnable(c); }
+static void s_disable(unsigned c) { cap(c, false); glDisable(c); if (c == SCISSOR_TEST) { g_s.cutting = false; cut_to_view(); } }
+static void s_blend(unsigned a, unsigned b) { g_s.blend[0] = g_s.blend[2] = (int)a; g_s.blend[1] = g_s.blend[3] = (int)b; glBlendFunc(a, b); }
+static void s_blend4(int a, int b, int c, int d) { g_s.blend[0] = a; g_s.blend[1] = b; g_s.blend[2] = c; g_s.blend[3] = d; glBlendFuncSeparate(a, b, c, d); }
+static void s_mask(int a, int b, int c, int d) { g_s.mask[0] = a; g_s.mask[1] = b; g_s.mask[2] = c; g_s.mask[3] = d; glColorMask(a, b, c, d); }
+static void s_view(int x, int y, int w, int h) { g_s.view[0] = x; g_s.view[1] = y; g_s.view[2] = w; g_s.view[3] = h; glViewport(x, y, w, h); cut_to_view(); }
+static void s_attr_on(unsigned i) { if (i < 3) g_s.attr_on[i] = true; still_array(i, true); }
+static void s_attr_off(unsigned i) { if (i < 3) g_s.attr_on[i] = false; still_array(i, false); }
+static void s_attr(unsigned i, int n, unsigned t, unsigned char norm, int stride, const void *p) {
+    still_pointer(i, n, t, norm, stride, p, g_s.array);
+}
+const SymEntry g_gl_state_syms[] = {
+    SYM_AS("glUseProgram", s_program), SYM_AS("glDeleteProgram", s_del_program), SYM_AS("glBindAttribLocation", s_name_array), SYM_AS("glBindBuffer", s_buffer), SYM_AS("glDeleteBuffers", s_del_buffers), SYM_AS("glActiveTexture", s_active),
+    SYM_AS("glBindTexture", s_texture), SYM_AS("glDeleteTextures", s_del_textures), SYM_AS("glEnable", s_enable), SYM_AS("glDisable", s_disable),
+    SYM_AS("glBlendFunc", s_blend), SYM_AS("glBlendFuncSeparate", s_blend4), SYM_AS("glColorMask", s_mask), SYM_AS("glViewport", s_view),
+    SYM_AS("glScissor", s_scissor), SYM_AS("glClear", s_clear), SYM_AS("glBindFramebuffer", s_into), SYM_AS("glBindFramebufferOES", s_into),
+    SYM_AS("glEnableVertexAttribArray", s_attr_on), SYM_AS("glDisableVertexAttribArray", s_attr_off), SYM_AS("glVertexAttribPointer", s_attr),
+    SYM_AS("glDrawArrays", still_draw_arrays), SYM_AS("glDrawElements", still_draw_elements), SYM_END
+};
+
+const int *overlay_view(void) { return g_s.view; }
+void overlay_view_is(int x, int y, int w, int h) { g_s.view[0] = x; g_s.view[1] = y; g_s.view[2] = w; g_s.view[3] = h; }       // for the bench, which has a glViewport of its own
+void overlay_game_ui(bool on) {
+    for (unsigned i = 0; i < 2; i++) if (on) s_attr_on(i); else s_attr_off(i);
+    if (on) { s_enable(BLEND); s_blend(1, 0x0303); } else s_disable(BLEND);
+}
+
+static bool program(void) {
+    static bool tried;
+    if (!tried) { tried = true; gq_call(make_program, NULL); }
     return g_prog != 0;
 }
 
 typedef struct { float x, y, u, v, r, g, b, a; } Point;                   // x, y: -1..1; colour premultiplied
-static void begin(const Point *p) {
+static void begin(const Point *p, int n) {
+    p = gq_keep(p, (size_t)n * sizeof *p);
     glUseProgram(g_prog);
     glBindBuffer(ARRAY_BUFFER, 0);
     glViewport(0, 0, SCREEN_W, SCREEN_H);
-    for (int i = 1; i < 5; i++) if (g_s.on[i]) glDisable(g_caps[i]);
+    for (int i = 1; i < 5; i++) if (g_s.on[i] || (i == SCISSOR && g_s.cutting)) glDisable(g_caps[i]);
     if (!g_s.on[0]) glEnable(BLEND);
     glBlendFunc(1, 0x0303);                      // premultiplied: ONE, ONE_MINUS_SRC_ALPHA
     glColorMask(1, 1, 1, 1);
@@ -112,7 +142,7 @@ static void end(void) {                          // back to how the game left it
     glColorMask(g_s.mask[0], g_s.mask[1], g_s.mask[2], g_s.mask[3]);
     glBlendFuncSeparate(g_s.blend[0], g_s.blend[1], g_s.blend[2], g_s.blend[3]);
     if (!g_s.on[0]) glDisable(BLEND);
-    for (int i = 1; i < 5; i++) if (g_s.on[i]) glEnable(g_caps[i]);
+    for (int i = 1; i < 5; i++) if (g_s.on[i] || (i == SCISSOR && g_s.cutting)) glEnable(g_caps[i]);
     glViewport(g_s.view[0], g_s.view[1], g_s.view[2], g_s.view[3]);
     glUseProgram(g_s.program);
     glBindTexture(TEXTURE_2D, g_s.tex[0]);
@@ -161,7 +191,7 @@ void overlay_picture(int slot, const uint32_t *px, int w, int h, float x, float 
     static Point p[OVERLAY_PICTURES][6];
     const float c[4] = { alpha, alpha, alpha, alpha };
     quad(p[slot], x, y, x + (float)w, y + (float)h, 0, 0, 1, 1, c);
-    begin(p[slot]);
+    begin(p[slot], 6);
     glDrawArrays(4, 0, 6);
     end();
 }
@@ -197,7 +227,7 @@ void overlay_glow(float x, float y, float w, float h, uint32_t argb, float stren
     const float t[4] = { 0, cut / GLOW_SIZE, 1 - cut / GLOW_SIZE, 1 };
     Point *q = p;
     for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) if (i != 1 || j != 1) q = quad(q, xs[i], ys[j], xs[i + 1], ys[j + 1], t[i], t[j], t[i + 1], t[j + 1], c);
-    begin(p);
+    begin(p, (int)(q - p));
     glDrawArrays(4, 0, (int)(q - p));
     end();
 }
@@ -222,7 +252,7 @@ void overlay_marker(const float corner[4][2], int look) {
     }
     color_of(tint[look], 1, c);
     POINT(0, 0.8f); POINT(1, 0.8f); POINT(2, 0.8f); POINT(0, 0.8f); POINT(2, 0.8f); POINT(3, 0.8f);
-    begin(p);
+    begin(p, n);
     glDrawArrays(4, 0, n);
     end();
 }

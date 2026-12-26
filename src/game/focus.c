@@ -1,5 +1,6 @@
 // See focus.h.
 #include "focus.h"
+#include "bag.h"
 #include "game.h"
 #include "spots.h"
 #include "../core/log.h"
@@ -12,8 +13,8 @@
 #include <strings.h>
 
 #define FIELDS(F) F(GameView, mainMenuUI) F(MainMenuUI, currentWorldIndex) F(MainMenuUI, scrollTargetIndex) F(MainMenuUI, tcUI) F(MainMenuUI, mainMenuOptionsUI) F(MainMenuUI, addCreditUI) F(MainMenuUI, loading) \
-    F(MainMenuUI, delegate) F(MainMenuUI, attemptingToConnectToWorld) F(UIManager, uiViews) F(UIManager, craftUI) F(UIManager, hungerUI) F(UIManager, wearUI) F(UIManager, blockheadUI) F(GameUIView, displayed) F(CraftUI, countSlider) F(CraftUI, craftButton) F(CraftUI, scrollingButtons) F(ScrollingButtons, craftableItemButtons) F(ScrollingButtons, selectedCraftButtonIndex) \
-    F(MJSlider, descrete) F(MJSlider, descreteValue) F(MJSlider, descreteMin) F(MJSlider, descreteMax)
+    F(MainMenuUI, delegate) F(MainMenuUI, attemptingToConnectToWorld) F(UIManager, uiViews) F(UIManager, craftUI) F(UIManager, hungerUI) F(UIManager, wearUI) F(UIManager, blockheadUI) F(UIManager, tradingPostSellUI) F(GameUIView, displayed) F(CraftUI, countSlider) F(CraftUI, craftButton) F(CraftUI, scrollingButtons) F(ScrollingButtons, craftableItemButtons) F(ScrollingButtons, selectedCraftButtonIndex) \
+    F(World, pinchScale) F(MJSlider, descrete) F(MJSlider, descreteValue) F(MJSlider, descreteMin) F(MJSlider, descreteMax)
 FIELDS(DECLARE_FIELD)
 static bool g_ok;
 
@@ -50,6 +51,20 @@ static bool finger_busy(void) {                  // one event a tick
     return true;
 }
 
+// The game's own "hide everything" only takes the windows away. Whoever stood at a chest went on standing there, and what he was told to do next (a bench,
+// for example) waited until the chest was tapped again. When a window goes because the view is dragged away, the game lets him go first; so do we.
+void focus_hide(const Scene *s) {
+    if (!s->ui) return;
+    void *all = AT(void *, s->ui, UIManager_uiViews);
+    bool stop = false;
+    for (int i = 0, c = count_of(all); i < c && !stop; i++) {
+        void *v = item_at(all, i);
+        stop = AT(char, v, GameUIView_displayed) && YES(v, "canDismiss") && YES(v, "stopBlockheadInteractingWhenDismissed");
+    }
+    if (stop && s->head) SEND(s->head, "stopInteracting");
+    SEND(s->ui, "hideAnyHideableUI");
+}
+
 // ---- what there is to select ------------------------------------------------------------------------------------------------
 static void *menu_of(const Scene *s) { return s->view && !s->ui ? AT(void *, s->view, GameView_mainMenuUI) : NULL; }
 // While our finger taps or moves a list, what is pressed waits until it is done (at most a moment: it was meant for this window).
@@ -79,7 +94,7 @@ static void collect(const Scene *s) {
 }
 // Some windows only tell how something goes on, with a button to stop it. He can still walk away and do other things.
 static bool light(void *view) {
-    static const char *const names[] = { "CraftProgressUI", "SleepProgressUI", "WorkbenchProgressBarUI", "RegenerateUI", "InventoryFullUI", "JetPackUI" };
+    static const char *const names[] = { "CraftProgressUI", "SleepProgressUI", "WorkbenchProgressBarUI", "RegenerateUI", "InventoryFullUI", "JetPackUI", "AddFuelUI" };                // fuel: that one stays for as long as he drives a locomotive
     const char *c = class_of(view);
     for (unsigned i = 0; i < sizeof names / sizeof *names; i++) if (!strcmp(c, names[i])) return true;
     return false;
@@ -119,6 +134,27 @@ bool focus_window_size(void *ui, float zoom, const float at[2], uint32_t size[2]
         ask(now, v, SEL("center:"), bits(zoom));
         if (fabsf(now[0] - at[0]) + fabsf(now[1] - at[1]) > 0.01f) continue;
         ask(size, v, SEL("dimensions"), 0);
+        return true;
+    }
+    return false;
+}
+// After the pause menu the view is back at him, and a tall window above a chest or a bench was cut off by the edge of the screen.
+bool focus_window_again(const Scene *s) {
+    static void (*ask)(void *, void *, void *, uint32_t);
+    if (!ask) *(void **)&ask = so_symbol_any("objc_msgSend_stret");
+    void *all = g_ok && s->ui && ask ? AT(void *, s->ui, UIManager_uiViews) : NULL;
+    const float zoom = (float)AT(double, s->world, World_pinchScale);
+    for (int i = 0, c = count_of(all); i < c; i++) {
+        void *v = item_at(all, i);
+        uint32_t at[2], size[2];
+        if (!AT(char, v, GameUIView_displayed) || passive(s, v) || over_head(v) || v == AT(void *, s->ui, UIManager_blockheadUI)) continue;
+        const bool tall = YES(v, "respondsToSelector:", SEL("dimensions"));
+        LOGD("focus", "the view goes to %s again", class_of(v));
+        if (!tall && strcmp(class_of(v), "ChestUI")) continue;
+        ask(at, v, SEL("center:"), bits(zoom));
+        if (!tall) { SEND(s->world, "zoomToPoint:", at[0], at[1]); return true; }                       // as the game does for a chest
+        ask(size, v, SEL("dimensions"), 0);
+        SEND(s->world, "zoomUIToOnscreen:dimensions:", at[0], at[1], size[0], size[1]);
         return true;
     }
     return false;
@@ -169,6 +205,7 @@ static bool only_frame(void) {                   // of the main menu there is on
     for (int i = 0; i < g_n; i++) if (strcmp(g_all[i].owner_class, "MainMenuUI")) return false;
     return true;
 }
+static bool says(const char *button, const char *word) { return !strcasecmp(button, word) || (!strcmp(word, "no") && !strncasecmp(button, "no ", 3)); }  // "No don't die!" is a no, too
 static int first_one(void) {                     // on a screen that has just appeared
     if (g_craft) {                               // on a workbench: what it is set to
         void *list = AT(void *, g_craft, CraftUI_scrollingButtons), *b = list ? item_at(AT(void *, list, ScrollingButtons_craftableItemButtons), AT(int, list, ScrollingButtons_selectedCraftButtonIndex)) : NULL;
@@ -180,7 +217,7 @@ static int first_one(void) {                     // on a screen that has just ap
     if (g_typed) for (int k = 0; k < 2; k++) for (int i = 0; i < g_n; i++) if (!strcasecmp(g_all[i].action, yes[k])) return i;                                     // the text is there: now it only has to be confirmed
     // In a pop-up the one that does no harm: "No" rather than "Yes", but "OK" rather than "Skip".
     static const char *const harmless[] = { "cancel", "no", "don't skip", "not now", "ok", "continue" };
-    if (g_n && !strcmp(g_all[0].owner_class, POPUP)) for (int k = 0; k < 6; k++) for (int i = 0; i < g_n; i++) if (!strcasecmp(g_all[i].action, harmless[k])) return i;
+    if (g_n && !strcmp(g_all[0].owner_class, POPUP)) for (int k = 0; k < 6; k++) for (int i = 0; i < g_n; i++) if (says(g_all[i].action, harmless[k])) return i;
     int best = -1;                               // otherwise, of the larger ones, the one at the top left
     float large = 0;
     bool frame = only_frame();
@@ -192,7 +229,7 @@ static int first_one(void) {                     // on a screen that has just ap
 static int way_back(bool window) {               // window: one in the world, where "cancel" would cancel his work
     if (g_n && !strcmp(g_all[0].owner_class, POPUP)) {
         static const char *const words[] = { "cancel", "no", "not now", "close", "don't skip", "ok" };
-        for (int k = 0; k < 6; k++) for (int i = 0; i < g_n; i++) if (!strcasecmp(g_all[i].action, words[k])) return i;
+        for (int k = 0; k < 6; k++) for (int i = 0; i < g_n; i++) if (says(g_all[i].action, words[k])) return i;
         return g_n == 1 ? 0 : -1;
     }
     static const char *const names[] = { "menuBackButton:", "okButton:", "OKButton:", "backButton:", "cancelButton:", "finalCancelButton:", "closeButton:", "exitButton:" };
@@ -279,7 +316,7 @@ bool focus_close_window(const Scene *s, bool only_look) {                   // o
         void *v = item_at(all, i);
         if (!AT(char, v, GameUIView_displayed) || passive(s, v)) continue;
         const char *c = class_of(v);                                       // how far a battery is, and "his baskets are full": those go with it as well
-        if (!light(v) || !strcmp(c, "WorkbenchProgressBarUI") || !strcmp(c, "InventoryFullUI")) { if (!only_look) SEND(s->ui, "hideAnyHideableUI"); return true; }
+        if (!light(v) || !strcmp(c, "WorkbenchProgressBarUI") || !strcmp(c, "InventoryFullUI") || (!strcmp(c, "AddFuelUI") && YES(v, "canDismiss"))) { if (!only_look) focus_hide(s); return true; }
     }
     return false;
 }
@@ -296,6 +333,8 @@ void focus_tick(Scene *s) {
     void *page = s->wui && !ui_visible() ? AT(void *, s->ui, UIManager_blockheadUI) : NULL;                           // the page of a Blockhead
     if (page && !AT(char, page, GameUIView_displayed)) page = NULL;
     const bool others = page && (g_layout.heads == HEADS_ON_PAGE || g_layout.heads == HEADS_BOTH) && controls_heads(s) > 1;
+    void *shop = s->wui && s->head && !ui_visible() ? AT(void *, s->ui, UIManager_tradingPostSellUI) : NULL;               // his own shop: something of his goes into it
+    if (shop && !AT(char, shop, GameUIView_displayed)) shop = NULL;
     if (ui_typed()) { g_typed = true; g.on = false; }
     if (!ui_visible()) g_typed = false;
     if (g.fresh > 0) {
@@ -326,11 +365,13 @@ void focus_tick(Scene *s) {
         bool window = s->ui && !ui_visible() && !YES(s->ui, "gameBlockingUIDisplayed");
         int back = way_back(window);
         if (back >= 0) finger_tap(g_all[back].cx, g_all[back].cy);
-        else if (window) SEND(s->ui, "hideAnyHideableUI");
+        else if (window) focus_hide(s);
         else if (!ui_visible()) { game_key(4, true); game_key(4, false); }                    // as Android's back button
-    } else if (page && inventory_button(s)) SEND(s->ui, "hideAnyHideableUI");              // the button that opened it closes it too
+    } else if (page && inventory_button(s)) focus_hide(s);              // the button that opened it closes it too
     else if (side && others) { if (controls_other_head(s, side)) controls_head_page(s); g.fresh = 0.4f; }
     else if (side && menu) world_step(menu, side);
+    else if (side && shop) { if (bag_next(s, side)) game_sound("littlePop.wav", 1); }
+    else if (shop && PRESSED(s, PAD_TRIANGLE)) { if (bag_to_shop(s)) game_sound("click.wav", 1); else game_sound("littlePop.wav", 0.4f); }
     else if (side && craft) { void *slider = AT(void *, craft, CraftUI_countSlider); if (slider && spot_of(slider)) change(&(Target){ .object = slider, .kind = SPOT_SLIDER }, side); }
 
     const Spot *amount = craft ? spot_of(AT(void *, craft, CraftUI_countSlider)) : NULL, *make = craft ? spot_of(AT(void *, craft, CraftUI_craftButton)) : NULL;
@@ -339,6 +380,7 @@ void focus_tick(Scene *s) {
     if (g.on && g.at.kind != SPOT_BUTTON) hint(UI_DPAD, "Change");
     if (menu && world_step(menu, 0)) { hint(PAD_L, NULL); hint(PAD_R, "Worlds"); }
     if (others) { hint(PAD_L, NULL); hint(PAD_R, "Other Blockhead"); }
+    if (shop) { hint(PAD_TRIANGLE, "Put this in the shop"); hint(PAD_L, NULL); hint(PAD_R, "Items"); }
     if (amount && amount->enabled) { hint(PAD_L, NULL); hint(PAD_R, "Amount"); }
     if (g_n || craft) hints_menu();
     if (g_n || craft) hint(PAD_CIRCLE, "Back");           // while a world loads there is nothing to go back from

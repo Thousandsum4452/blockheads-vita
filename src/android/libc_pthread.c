@@ -83,6 +83,8 @@ typedef struct BThread {
     void *(*fn)(void *);
     void *arg;
     bool ended, let_go;                          // let_go: joined or detached. Both true: the record can be used again
+    bool made;                                   // by bx_create()
+    void *result;
     TlsDtor *dtors;                              // C++ thread_local objects
     KeyValue *keys;
     Waiter wait;                                 // a thread waits for one thing at a time
@@ -384,12 +386,13 @@ static int bx_once(int *once, void (*fn)(void)) {
 // ---- threads: beginning and end ------------------------------------------------------------------------
 // A finished thread's record stays readable until 64 others have finished: the game may still look at it.
 static pthread_mutex_t g_ended = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_an_end = PTHREAD_COND_INITIALIZER;
 static BThread *g_old[64];
 static unsigned g_nold;
 static void ended_or_let_go(BThread *t, bool ended) {
     pthread_mutex_lock(&g_ended);
     bool both = ended ? t->let_go && !t->ended : t->ended && !t->let_go;
-    if (ended) t->ended = true; else t->let_go = true;
+    if (ended) { t->ended = true; pthread_cond_broadcast(&g_an_end); } else t->let_go = true;
     if (both) {
         BThread **o = &g_old[g_nold++ % 64];
         if (*o) { (*o)->magic = 0; free(*o); }
@@ -464,6 +467,7 @@ static void *thread_start(void *p) {
     __atomic_store_n(&t->tid, (int32_t)(plat_thread_id() & 0x7fffffff), __ATOMIC_RELEASE);
     shake();
     void *r = t->fn(t->arg);
+    t->result = r;
     thread_ends(t);
     thread_leaves(t);
     return r;
@@ -483,33 +487,42 @@ static int bx_create(uint32_t *out, const BAttr *battr, void *(*fn)(void *), voi
     pthread_attr_t a;
     pthread_attr_init(&a);
     pthread_attr_setstacksize(&a, stack);
-    if (t->let_go) pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    // For the system every thread is on its own; who waits for one waits for its record (bx_join). Two of the game's threads for each world that is opened are
+    // never waited for, and until 0.10.2 the Vita kept their stacks for ever: 2 MB a time, until after some twenty worlds there was nothing left.
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    t->made = true;
     *out = (uint32_t)(uintptr_t)t;               // before the thread runs: it may look at its creator's variable
     int r = pthread_create(&t->host, &a, thread_start, t);
     pthread_attr_destroy(&a);
     if (r) { LOGE("thread", "pthread_create failed (%d)", r); free(t->keys); free(t); return ret_code(r); }
     while (!__atomic_load_n(&t->tid, __ATOMIC_ACQUIRE)) plat_yield();       // as on Android, its number is known from here on
-    LOGD("thread", "new thread %#x (stack %zu KB)", (unsigned)*out, stack / 1024);
+    LOGD("thread", "new thread %#x (stack %zu KB)%s", (unsigned)*out, stack / 1024, t->attr.flags & 1 ? ", on its own" : ", somebody may wait for it");
     return 0;
 }
 static int bx_join(uint32_t t, void **ret) {
     BThread *r = record_of(t);
     if (!r) return 3 /* ESRCH */;
-    int e = pthread_join(r->host, ret);
-    if (!e) ended_or_let_go(r, false);
-    return ret_code(e);
+    if (!r->made || r == self()) return r->made ? 35 /* EDEADLK */ : B_EINVAL;
+    pthread_mutex_lock(&g_ended);
+    const bool taken = r->let_go;
+    while (!taken && !r->ended) pthread_cond_wait(&g_an_end, &g_ended);
+    pthread_mutex_unlock(&g_ended);
+    if (taken) return B_EINVAL;                  // detached, or somebody else has waited for it
+    if (ret) *ret = r->result;
+    ended_or_let_go(r, false);
+    return 0;
 }
 static int bx_detach(uint32_t t) {
     BThread *r = record_of(t);
     if (!r) return 3;
-    int e = pthread_detach(r->host);
-    if (!e) ended_or_let_go(r, false);
-    return ret_code(e);
+    ended_or_let_go(r, false);
+    return 0;
 }
 static int bx_equal(uint32_t a, uint32_t b) { return a == b; }
 static uint32_t bx_self(void) { return (uint32_t)(uintptr_t)self(); }
 static void bx_exit(void *ret) {
     BThread *t = self();
+    t->result = ret;
     thread_ends(t);
     thread_leaves(t);
     pthread_exit(ret);

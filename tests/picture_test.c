@@ -5,7 +5,7 @@ int main(void) {
     static const float pixels[3] = { 1, 720.0f * 408 / (960 * 544), 640.0f * 368 / (960 * 544) };
     static const struct { const char *what; float chip, work; int from, to; int want; } w[] = {
         { "a normal world", 13.4f, 5, 0, 0, 0 }, { "big world, processor late", 23, 30, 0, 0, 0 }, { "chip a little late", 21, 10, 0, 0, 1 },
-        { "chip very late", 60, 12, 0, 0, 2 }, { "just at the limit", 17.5f, 8, 0, 0, 0 }, { "heavy for a minute, then light", 28, 10, 40, 1, 0 },
+        { "chip very late", 60, 12, 0, 0, 2 }, { "just at the limit", 17.5f, 8, 0, 0, 0 }, { "54 a second", 18.6f, 8, 0, 0, 1 }, { "heavy for a minute, then light", 28, 10, 40, 1, 0 },
     };
     int bad = 0;
     for (unsigned i = 0; i < sizeof w / sizeof w[0]; i++) {

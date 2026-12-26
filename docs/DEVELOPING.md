@@ -59,6 +59,6 @@ Useful settings:
 
 ## Rules for changes
 
-- Nothing of the game goes into this project: no code, pictures, sounds, text or worlds with somebody's things in them.
+- Nothing of the game goes into this project, apart from the icon, the start picture and the background in `own-look`: no code, other pictures, sounds, text or worlds with somebody's things in them.
 - Single player only. No advertising, no tracking, and nothing that gets around what the maker of the game sells.
 - A change in how the game saves needs proof that a hard stop at any moment leaves a whole world.

@@ -6,6 +6,10 @@
 void still_pointer(unsigned i, int n, unsigned type, unsigned char norm, int stride, const void *p, unsigned buffer);
 void still_array(unsigned i, bool on);
 void still_reads(unsigned arrays);                // the shader in use reads these, a bit each; the game leaves others switched on
+// For the bench: that number, and what the game last said about an array; false: it is switched off.
+unsigned still_reading(void);
+typedef struct { int n, stride, step; unsigned type, norm, buffer; const void *p; } StillArray;
+bool still_given(unsigned i, StillArray *a);
 void still_buffer_gone(unsigned b);
 void still_draw_arrays(unsigned mode, int first, int count);
 void still_draw_elements(unsigned mode, int count, unsigned type, const void *idx);
@@ -14,8 +18,9 @@ void still_forget(void);                         // somebody else has used the g
 unsigned still_now(void);                        // the number of this picture
 uint32_t still_sum(const char *p, uint32_t bytes);                         // a sum over memory; p at a multiple of 4
 void still_picture(void);                        // once a picture
-void still_changed(const char *draw_block, bool ground);                  // the game has just written arrays of this block of the world
+void still_changed(const char *draw_block);        // the game has just written the ground of this block of the world
 void still_changed_array(const char *draw_block, unsigned offset);         // it has just written this one, and it is different now
+void still_maybe_changed_array(const char *draw_block, unsigned offset);   // it has been written, and may be the same as before
 void still_check_block(const char *draw_block, const char *when);          // bench, BH_STILL=1: complains about an array that changed without still_changed()
 void still_nothing(void);                        // the world is gone
 typedef struct { unsigned pieces, kb, sent_kb, saved_kb; } StillUse;

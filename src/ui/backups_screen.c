@@ -40,7 +40,6 @@ static void *work(void *unused) {
 }
 static int busy(void) { return __atomic_load_n(&g_work.busy, __ATOMIC_ACQUIRE); }
 static bool begin(int kind, const char *what, bool creative, bool quiet) {
-    if (busy() == 2 && g_work.quiet) g_work.busy = 0;
     if (busy()) return false;
     g_work.kind = kind; g_work.creative = creative; g_work.quiet = quiet;
     snprintf(g_work.what, sizeof g_work.what, "%s", what);
@@ -57,11 +56,11 @@ static bool begin(int kind, const char *what, bool creative, bool quiet) {
 void backups_before_creative(const char *world) {
     Backup last;                                 // one of the last ten minutes will do
     if (worlds_backups(world, &last, 1) == 1 && !strcmp(last.id, world) && plat_realtime_us() / 1000000 - last.when < 600) return;
-    begin(NEW, world, false, true);
+    if (!begin(NEW, world, false, true)) LOGW("worlds", "no backup before creative mode: another one is just being made");
 }
 static void read_again(void) { g_n = worlds_backups(g_world, g_list, MOST); if (g_row >= g_n) g_row = g_n - 1; if (g_first > g_n - SEEN) g_first = g_n > SEEN ? g_n - SEEN : 0; }
-static void finished(void) {
-    if (busy() != 2) return;
+void backups_tick(bool menu) {                   // the screen may have been closed meanwhile. In a world the game's list of worlds is left alone
+    if (busy() != 2 || (!menu && g_work.kind == PUT_BACK)) return;
     const bool quiet = g_work.quiet;
     if (!quiet) {
         static const char *const well[3] = { "The backup is made.", "It's back, as a world of its own.", "The backup is removed." };
@@ -108,7 +107,6 @@ void backups_buttons(uint32_t pressed, uint32_t held, float dt) {
     static uint32_t were;
     const uint32_t arrows = 1u << PAD_UP | 1u << PAD_DOWN;
     uint32_t g = pressed & arrows;
-    finished();
     if (g_sure > -99 && plat_ms() > g_sure_until) { g_sure = -99; ui_changed(); }
     if (!g_open) return;
     if (g || (held & arrows) != were) wait = 0.35f;

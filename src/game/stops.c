@@ -45,8 +45,8 @@ void stops_picture(void) {
         all++;
         if (us / 1000 > longest) longest = (unsigned)(us / 1000);
         #define MS(what) (unsigned)(g_us[what] / 1000)
-        if (told++ < 300) LOGI("stop", "a picture took %u ms: the world %u, drawing %u; in there: saving %u, %u parts of the world loaded %u, what stands in them %u, ground %u (%u built here), menus and buttons %u; waiting for files %u, shaders %u, pictures %u",
-                               (unsigned)(us / 1000), MS(STOP_UPDATE), MS(STOP_RENDER), MS(STOP_SAVE), g_n[STOP_LAND], MS(STOP_LAND), MS(STOP_THINGS), MS(STOP_GROUND), g_n[STOP_GROUND], MS(STOP_BUTTONS), w[WAIT_FILES], w[WAIT_SHADERS], w[WAIT_TEXTURES]);
+        if (told++ < 300) LOGI("stop", "a picture took %u ms: the world %u, drawing %u; in there: saving %u, %u parts of the world loaded %u, what stands in them %u, ground %u (%u built here), menus and buttons %u, beforehand for later pictures %u; waiting for files %u, shaders %u, pictures %u",
+                               (unsigned)(us / 1000), MS(STOP_UPDATE), MS(STOP_RENDER), MS(STOP_SAVE), g_n[STOP_LAND], MS(STOP_LAND), MS(STOP_THINGS), MS(STOP_GROUND), g_n[STOP_GROUND], MS(STOP_BUTTONS), MS(STOP_AHEAD), w[WAIT_FILES], w[WAIT_SHADERS], w[WAIT_TEXTURES]);
     }
     memset(g_us, 0, sizeof g_us); memset(g_n, 0, sizeof g_n);
     last = now;

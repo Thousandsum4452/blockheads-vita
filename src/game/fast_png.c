@@ -22,7 +22,8 @@ static Last *last_of(bool take) {                // this thread's; take: or a fr
     return NULL;
 }
 
-// Reads a picture of at least 128x128 that is plain RGBA (png_read.c); NULL: leave it to the iOS layer.
+// Reads a picture that is plain RGBA (png_read.c); NULL: leave it to the iOS layer. The small ones count too: the six of an animal that comes
+// into view for the first time took the original 60 thousandths of a second.
 static uint8_t *decode(const char *path, int *pw, int *ph) {
     int fd = vfs_open(path);
     VfsStat st;
@@ -32,7 +33,6 @@ static uint8_t *decode(const char *path, int *pw, int *ph) {
         uint32_t have = 0;
         for (int r = 1; have < st.size && r > 0; have += r > 0 ? (uint32_t)r : 0) {
             r = vfs_read(fd, file + have, st.size - have < 1u << 18 ? st.size - have : 1u << 18);                     // in pieces, for others who read as well
-            if (have < 24 && r >= 24 && (file[16] || file[17] || file[20] || file[21] || (file[18] == 0 && file[19] < 128) || (file[22] == 0 && file[23] < 128))) break;          // small ones are quick anyway
         }
         if (have == st.size) px = png_read(file, st.size, pw, ph);
     }

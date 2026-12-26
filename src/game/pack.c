@@ -74,7 +74,7 @@ static void *packer(void *arg) {
     return NULL;
 }
 void pack_forget(void) {
-    if (!g_nahead && !g_nplan) return;
+    if (!g_calls) return;                        // (a plan may have been empty; without forgetting it there would never be another)
     pthread_mutex_lock(&g_am);
     for (int i = 0; i < g_nahead; i++) if (g_ahead[i].state == 1) g_ahead[i].state = 3;
     while (g_busy) pthread_cond_wait(&g_less, &g_am);

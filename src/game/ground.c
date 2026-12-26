@@ -5,12 +5,15 @@
 //     has not. So the squares a build looks at are compared first, by a sum over them (half a thousandth of a second);
 //   - in turn: with every picture one of the blocks, for what changes slowly by itself (the seasons' colours). Here a block gets its
 //     turn every 2.5 seconds, never two of them close together, and is only built if a square is different, or after 12 seconds.
+// The game does not say so when a workbench is placed or gets better: it counts on the turns, which come many times a second there. So
+// what stands on the squares is looked at ten times a second here, and the block is built at once when that is different.
 // Two blocks that both have new light are built in different pictures. A block that was changed, by digging for example, is built at
 // once, as always. (Water and such move by themselves, in the short part.)
 // The big map is a by-product: a build gives a picture of the block for it, but not one that only had its turn, and not while a light
 // is waiting to be added. So a block could stay black on the map for ever. One that has given no picture yet is asked for it.
 // Zoomed out to the map everything goes as before: there the turns are what fills the map in.
 #include "ground.h"
+#include "glow.h"
 #include "map_save.h"
 #include "../core/log.h"
 #include "../gfx/still.h"
@@ -25,10 +28,12 @@
 #include <string.h>
 
 typedef struct { signed char a, b, pad[2]; char *ground, *drawn; char rest[8]; } Part;       // the game's MacroTile, see faster.c
-static int g_width, g_parts, g_zoom;             // offsets in World
+static int g_width, g_parts, g_zoom, g_dynamic;  // offsets in World
 #define REBUILD 0xa1d730                         // +[WorldHelper reloadDrawBlock:world:waterAnimationIndex:slowAnimationIndex:mapPixelData:skyPixelData:]
 #define TURN_MS 2500
 #define APART_MS 120
+#define STAND_MS 100
+#define BENCH 46                                 // what stands on a square is byte 3 of its 64; this is a workbench
 #define SEASON_MS 12000
 enum { CHANGED = 0x17c, LIGHT = 0x17d, TURN = 0x17e, SOON = 0x180 };      // in its DrawBlock: three flags and a countdown
 static void *(*g_rebuild)(void *, void *, char *, void *, int, int, void *, void *);
@@ -121,23 +126,35 @@ static bool bench_turns(void *self, void *cmd, char *b, void *world, int water, 
 }
 
 // ---- does it have to be built? ------------------------------------------------------------------------------------------
-// All that a build reads of the world: the block's squares, and three more on every side. 0: some of it is not loaded.
-static uint32_t squares_sum(void *world, int x, int y) {
+// All that a build reads of the world: the block's squares, and three more on every side. A sum for the block (the one in the middle) and each of
+// its eight neighbours; 0: not loaded. The game gives neighbours up that are out of sight, and loads them again when it builds this block, so a
+// missing one says nothing about whether anything has changed. (It did once: a block at the edge was built every 2.5 seconds for nothing.)
+typedef struct { uint32_t of[9]; } Squares;
+static Squares squares_now(void *world, int x, int y) {
     const int w = *(const int *)(const void *)((const char *)world + g_width);
     Part *const parts = *(Part **)(void *)((char *)world + g_parts);
-    uint32_t s = 1;
+    Squares all;
     for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
-        if ((unsigned)(y + dy) >= 32) continue;
+        uint32_t s = 1, *to = &all.of[(dy + 1) * 3 + dx + 1];
+        *to = 1;
+        if ((unsigned)(y + dy) >= 32) continue;   // above or below the world
         const Part *p = parts + (y + dy) * w + ((x + dx) % w + w) % w;
-        if (!p->ground) return 0;
+        *to = 0;
+        if (!p->ground) continue;
         const char *q = *(char *const *)(const void *)(p->ground + 8);    // 64 bytes a square, 32 in a row
         const int from = dy < 0 ? 29 : 0, rows = dy ? 3 : 32;
-        if (!dx) { s = s * 31 + still_sum(q + from * 2048, (uint32_t)rows * 2048); continue; }
-        for (int r = from; r < from + rows; r++) s = s * 31 + still_sum(q + r * 2048 + (dx < 0 ? 29 * 64 : 0), 3 * 64);
+        if (!dx) s = still_sum(q + from * 2048, (uint32_t)rows * 2048);
+        else for (int r = from; r < from + rows; r++) s = s * 31 + still_sum(q + r * 2048 + (dx < 0 ? 29 * 64 : 0), 3 * 64);
+        *to = s ? s : 1;
     }
-    return s ? s : 1;
+    return all;
 }
-typedef struct { const void *block; int x, y; uint32_t built, looked, asked, sum; bool pictured, drawn, again; Moving moving; } Seen;       // drawn: built at least once here; again: must be built
+static bool all_loaded(const Squares *a) { for (int i = 0; i < 9; i++) if (!a->of[i]) return false; return true; }
+static bool different(const Squares *now, const Squares *built) {
+    for (int i = 0; i < 9; i++) if (now->of[i] && now->of[i] != built->of[i]) return true;
+    return !now->of[4];
+}
+typedef struct { const void *block; int x, y; uint32_t built, looked, asked, stood, stand; Squares squares; bool pictured, drawn, again; Moving moving; } Seen;       // drawn: built at least once here; again: must be built
 static Seen *seen_all(void) { static Seen seen[64]; return seen; }
 static Seen *seen_block(const char *b, uint32_t now, bool *same) {
     Seen *const seen = seen_all();
@@ -148,7 +165,7 @@ static Seen *seen_block(const char *b, uint32_t now, bool *same) {
     const int *at = (const int *)(const void *)b;
     *same = s->block == b && s->x == at[0] && s->y == at[1];
     if (*same) return s;
-    s->block = b; s->x = at[0]; s->y = at[1]; s->looked = now - TURN_MS; s->asked = now; s->sum = 0; s->pictured = s->drawn = s->again = false; s->moving.known = false;
+    s->block = b; s->x = at[0]; s->y = at[1]; s->looked = now - TURN_MS; s->asked = s->stood = now; s->stand = 0; memset(&s->squares, 0, sizeof s->squares); s->pictured = s->drawn = s->again = false; s->moving.known = false;
     return s;
 }
 // All that a build makes: these arrays (offsets in the DrawBlock, with that of the count, bytes for each and room), the light's little picture,
@@ -186,6 +203,22 @@ static void bench_ground(void *self, void *cmd, char *b, void *world, void *map,
     times++; wrong += before != arrays_sum(b);
     if (times % 10 == 0 || before != arrays_sum(b)) printf("BH_GROUND: %d not built, %d of them would have been different\n", times, wrong);
 }
+// What stands on the block's own squares, with the kind and the level of its workbenches.
+static void *(*g_bench_at)(void *, void *, int, int);
+static uint32_t standing(void *world, int x, int y) {
+    const Part *p = *(Part **)(void *)((char *)world + g_parts) + y * *(const int *)(const void *)((const char *)world + g_width) + x;
+    void *const dynamic = g_dynamic ? *(void **)(void *)((char *)world + g_dynamic) : NULL;
+    if (!p->ground) return 0;
+    const unsigned char *q = *(unsigned char *const *)(const void *)(p->ground + 8) + 3;
+    uint32_t s = 1;
+    for (int i = 0; i < 1024; i++, q += 64) {
+        s = s * 31 + *q;
+        if (*q != BENCH || !dynamic || !g_bench_at) continue;
+        void *bench = g_bench_at(dynamic, SEL("workbenchAtPos:"), x * 32 + (i & 31), y * 32 + (i >> 5));
+        if (bench) s = (s * 31 + (uint32_t)INT(bench, "type") + 1) * 31 + (uint32_t)INT(bench, "level");
+    }
+    return s;
+}
 // ---- built by another processor -----------------------------------------------------------------------------------------
 // The Vita has three processors for a game, and this one used a single one of them. A block that is shown already is built aside: from a copy
 // of the squares, with a copy of the world that has nothing but those, into arrays of its own. The picture goes on with the block as it was
@@ -200,7 +233,7 @@ typedef struct {
     char *b, *world, *dynamic, *squares;         // b: the block it is for, only to be used when the game asks for that block
     Part *parts;
     void *self, *cmd, *map, *sky, *result;
-    uint32_t sum;
+    Squares seen;
     unsigned us, picture;
     char block[BLOCK], ground[9][16];
     Bench bench[NBENCH];
@@ -210,8 +243,6 @@ static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_more = PTHREAD_COND_INITIALIZER, g_less = PTHREAD_COND_INITIALIZER;
 static int g_workers;                            // 0 not started, -1: there are none, everything is done by the thread that draws
 static size_t g_world_size, g_dynamic_size, (*g_size)(void *);
-static int g_dynamic;                            // offset in World
-static void *(*g_bench_at)(void *, void *, int, int);
 static void (*g_bind)(unsigned, unsigned), (*g_picture)(unsigned, int, int, int, int, int, unsigned, unsigned, const void *);
 static void *bench_at(void *self, void *cmd, int x, int y) {
     for (int i = 0; i < NJOB; i++) if (self && self == g_job[i].dynamic) {
@@ -274,15 +305,15 @@ static void upload(const char *b) {              // the end of the game's own fu
     g_bind(3553, 0);
 }
 // The squares three deep around the block and the block itself, each at the place where it is in its own block.
-static bool job_start(Job *j, void *self, void *cmd, char *b, void *world, int water, int slow, void *map, void *sky, int x, int y, uint32_t sum) {
+static bool job_start(Job *j, void *self, void *cmd, char *b, void *world, int water, int slow, void *map, void *sky, int x, int y, const Squares *seen) {
     const int w = *(const int *)(const void *)((const char *)world + g_width);
     const Part *const parts = *(Part **)(void *)((char *)world + g_parts);
     void *const dynamic = *(void **)(void *)((char *)world + g_dynamic);
-    if (!sum || w < 4 || !dynamic || !parts[y * w + x].pad[0]) return false;           // pad[0]: what stands there is loaded
+    if (!all_loaded(seen) || w < 4 || !dynamic || !parts[y * w + x].pad[0]) return false;           // pad[0]: what stands there is loaded
     if (!job_memory(j, world, w)) { LOGW("ground", "no memory for building aside"); ground_forget(); g_workers = -1; return false; }
     int n = 0;
     const char *const own = *(char *const *)(const void *)(parts[y * w + x].ground + 8);
-    for (int i = 0; i < 1024; i++) if (own[i * 64 + 3] == 46) {
+    for (int i = 0; i < 1024; i++) if (own[i * 64 + 3] == BENCH) {
         void *bench = n < NBENCH ? g_bench_at(dynamic, SEL("workbenchAtPos:"), x * 32 + (i & 31), y * 32 + (i >> 5)) : NULL;
         if (n == NBENCH) break;
         if (bench) j->bench[n++] = (Bench){ x * 32 + (i & 31), y * 32 + (i >> 5), SEND(bench, "retain") };
@@ -310,7 +341,7 @@ static bool job_start(Job *j, void *self, void *cmd, char *b, void *world, int w
     memcpy(*(char **)(void *)(j->block + PIXELS), *(char **)(void *)(b + PIXELS), 64 * 64 * 4);                                  // not every one of them is written
     memcpy(j->block + CHANGED, b + CHANGED, 16);           // the flags, the countdown and the pictures of the short part
     b[CHANGED] = b[LIGHT] = b[TURN] = 0; *(int *)(void *)(b + SOON) = 0;
-    j->b = b; j->x = x; j->y = y; j->sum = sum; j->picture = still_now() | 1;
+    j->b = b; j->x = x; j->y = y; j->seen = *seen; j->picture = still_now() | 1;
     j->self = self; j->cmd = cmd; j->water = water; j->slow = slow; j->map = map; j->sky = sky; j->result = NULL;
     pthread_mutex_lock(&g_m);
     j->state = WAITING;
@@ -366,7 +397,7 @@ static void *rebuild(void *self, void *cmd, char *b, void *world, int water, int
         if (state == DONE && j->b == b) {
             if (bench_aside()) bench_compare(j, b);
             g_built_us += j->us;
-            s->sum = j->sum; s->moving.known = false; s->drawn = true;
+            s->squares = j->seen; s->moving.known = false; s->drawn = true;
             ready = job_fetch(j, b);
             state = FREE;
         } else if (state == DONE && still_now() - j->picture > 30) {                                                                            // out of sight: once more when it is back
@@ -379,8 +410,13 @@ static void *rebuild(void *self, void *cmd, char *b, void *world, int water, int
     }
     const bool map_shown = !g_zoom || *(const double *)(const void *)((const char *)world + g_zoom) > 3.2;
     const bool moves = *(int *)(void *)(b + OLD_WATER) != water || *(int *)(void *)(b + OLD_SLOW) != slow;
+    if (same && !busy && now - s->stood >= STAND_MS) {
+        s->stood = now;
+        if (standing(world, s->x, s->y) != s->stand) s->again = true;
+    }
     bool must = b[CHANGED] || soon == 1 || soon == 2 || s->again, build = false;
-    uint32_t sum = 0;
+    Squares sum;
+    bool summed = false;
     if (!must && !busy && !soon && !b[LIGHT] && !s->pictured && now - s->asked > 1500 && now - last > APART_MS) {
         s->asked = now;
         *(int *)(void *)(b + SOON) = 1;          // "in one picture from now", which is this one
@@ -393,23 +429,24 @@ static void *rebuild(void *self, void *cmd, char *b, void *world, int water, int
     else if (must || map_shown || !same || !g_painted) build = must || b[LIGHT] || b[TURN];
     else if (b[LIGHT] || (b[TURN] && now - s->looked >= TURN_MS && now - last >= APART_MS)) {
         s->looked = now;
-        sum = squares_sum(world, s->x, s->y);
-        build = !sum || sum != s->sum || now - s->built > SEASON_MS;
+        sum = squares_now(world, s->x, s->y); summed = true;
+        build = different(&sum, &s->squares) || now - s->built > SEASON_MS;
         if (!build) { b[LIGHT] = 0; g_spared++; bench_ground(self, cmd, b, world, map, sky); }
     }
-    if (build && aside && !sum) sum = squares_sum(world, s->x, s->y);
-    if (build && aside && sum) {
+    if (build && !summed) sum = squares_now(world, s->x, s->y);
+    if (build && aside && all_loaded(&sum)) {
         char flags[16];
         if (s->again) b[CHANGED] = 1;
         memcpy(flags, b + CHANGED, 16);
         if (!idle) {                             // both workers are busy
             if (!next || still_now() - next_at >= 3 || next == b) { next = b; next_at = still_now(); }
             build = false;
-        } else if (job_start(idle, self, cmd, b, world, water, slow, map, sky, s->x, s->y, sum)) {
+        } else if (job_start(idle, self, cmd, b, world, water, slow, map, sky, s->x, s->y, &sum)) {
             if (next == b) next = NULL;
+            s->stand = standing(world, s->x, s->y);
             s->built = s->looked = last = now; s->again = false;
             g_built++; g_aside++;
-            if (bench_aside()) { memcpy(b + CHANGED, flags, 16); free(g_rebuild(self, cmd, b, world, water, slow, map, sky)); still_changed(b, true); }
+            if (bench_aside()) { memcpy(b + CHANGED, flags, 16); free(g_rebuild(self, cmd, b, world, water, slow, map, sky)); still_changed(b); }
             if (ready) { g_map_blocks++; s->pictured = true; }
             return ready;
         }
@@ -422,7 +459,8 @@ static void *rebuild(void *self, void *cmd, char *b, void *world, int water, int
     }
     if (build) {
         if (s->again) { b[CHANGED] = 1; s->again = false; }
-        s->sum = sum ? sum : squares_sum(world, s->x, s->y);
+        s->squares = sum;
+        s->stand = standing(world, s->x, s->y);
         s->built = last = now; s->looked = now; s->moving.known = false; s->drawn = true;
         g_built++;
     }
@@ -433,7 +471,7 @@ static void *rebuild(void *self, void *cmd, char *b, void *world, int water, int
     if (build) { g_built_us += (unsigned)(plat_us() - t); took(STOP_GROUND, t); }
     if (r) { free(ready); ready = r; }
     if (ready) { g_map_blocks++; s->pictured = true; }
-    if (build || moves) still_changed(b, true);
+    if (build || moves) still_changed(b);
     return ready;
 }
 GroundUse ground_use(void) { GroundUse u = { g_built, g_aside, g_spared, g_built_us }; g_built = g_aside = g_spared = g_built_us = 0; return u; }
@@ -441,8 +479,15 @@ GroundUse ground_use(void) { GroundUse u = { g_built, g_aside, g_spared, g_built
 // The other arrays of a block: chests, benches, plants, lamps and so on, each in a function of its own.
 static const uint32_t g_makers[6] = { 0x8fe4a4, 0x8fec40, 0x8ff3dc, 0x8ff8bc, 0x9007c0, 0x900ca0 };            // -[DynamicWorld reload...ForMacroTile:]
 static void (*g_make[6])(void *, void *, Part *);
-#define MAKER(n) static void make_##n(void *self, void *cmd, Part *p) { g_make[n](self, cmd, p); if (p && p->drawn) still_changed(p->drawn, false); }
-MAKER(0) MAKER(1) MAKER(2) MAKER(3) MAKER(4) MAKER(5)
+static const uint16_t g_makes[6] = { 0x190, 0x1dc, 0x1b0, 0, 0x1c4, 0x1d0 };                                    // the array each of them makes; not 0x1a4: flames and doors change that one while they are drawn
+#define MAKER(n) static void make_##n(void *self, void *cmd, Part *p) { g_make[n](self, cmd, p); if (p && p->drawn && g_makes[n]) still_maybe_changed_array(p->drawn, g_makes[n]); }
+MAKER(0) MAKER(1) MAKER(2) MAKER(3) MAKER(4)
+static void make_5(void *self, void *cmd, Part *p) {                       // the glow of lamps
+    g_make[5](self, cmd, p);
+    if (!p || !p->drawn) return;
+    glow_trim(*(float **)(void *)(p->drawn + g_makes[5]), *(int *)(void *)(p->drawn + g_makes[5] + 4));
+    still_maybe_changed_array(p->drawn, g_makes[5]);
+}
 // Every picture the game looks through its whole map for parts that nobody needs any more. Every eighth is enough.
 #define TIDY_UP 0x5c6ef8                         // -[World decommissionOldBlocks]
 #define TIDY_FIRST 0xe92d4df0u

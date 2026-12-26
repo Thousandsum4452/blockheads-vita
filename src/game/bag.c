@@ -1,6 +1,7 @@
 // See bag.h.
 #include "bag.h"
 #include "creative.h"
+#include "focus.h"
 #include "quick.h"
 #include "spots.h"
 #include "../core/log.h"
@@ -12,8 +13,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define FIELDS(F) F(WorldUI, alwaysDisplayAllSubItemsDueToHandTapped) F(WorldUI, inventoryButtons) F(WorldUI, selectedInventoryIndex) F(WorldUI, selectedInventoryButton) F(WorldUI, uiManager) F(WorldUI, chestUI) F(WorldUI, dragItems) F(WorldUI, dragToIndex) F(WorldUI, dragToSubIndex) \
+#define FIELDS(F) F(WorldUI, alwaysDisplayAllSubItemsDueToHandTapped) F(WorldUI, inventoryButtons) F(WorldUI, selectedInventoryIndex) F(WorldUI, selectedInventoryButton) F(WorldUI, uiManager) F(WorldUI, chestUI) F(WorldUI, tradingPostSellUI) F(WorldUI, dragItems) F(WorldUI, dragToIndex) F(WorldUI, dragToSubIndex) \
     F(WorldUI, blockheadButtons) F(WorldUI, selectedBlockheadIndex) F(WorldUI, cache) F(WorldUI, windowInfo) F(WorldUI, dragActive) \
+    F(WorldUI, currentBlockhead) F(WorldUI, dragFromIndex) F(WorldUI, dragFromSubIndex) F(WorldUI, fromDragSlot) F(WorldUI, dragIsInsideInitialButton) \
+    F(ChestUI, worldUI) F(ChestUI, dragToButton) F(ChestUI, dragFromIndex) F(ChestUI, fromDragSlot) F(ChestUI, dragIsInsideInitialButton) \
     F(ChestUI, currentChest) F(ChestUI, inventoryButtons) F(ChestUI, dragItems) F(ChestUI, dragToIndex) F(ChestUI, portalChestManager) F(ChestUI, dragActive) \
     F(GameUIView, displayed) F(InventoryButton, subButtons) F(InventoryButton, currentItem) \
     F(Blockhead, inventoryChangedThisFrameSlots) F(Blockhead, subInventoryChangedThisFrameSlots)
@@ -21,6 +24,7 @@ FIELDS(DECLARE_FIELD)
 
 enum { OWN, CHEST, HEADS, SIDES };             // the player's slots, the chest's, and the buttons of his Blockheads
 enum { SLOTS = 8, PARTS = 4, FULL = 99, PORTAL_CHEST = 4 };
+#define ANY (-9)                                 // as a slot: wherever there is room
 typedef struct { int8_t side, i, part; } Place;  // part: of a basket, or of the clothes in slot 0; -1: the slot itself, or a whole Blockhead
 static struct {
     bool on, asked;                              // asked: opened with the button, so it stays without a chest
@@ -35,6 +39,7 @@ static struct {
     char name[96];                               // for the label: what is at the picker, or carried
     const char *said; float said_for;            // instead of that, for a moment
 } g;
+static bool g_deep;                              // what he has comes from deeper in a basket than its gold slot, and he chose that himself
 static Place g_had = { OWN, 0, -1 }, g_before;   // the last stack in his hand; the one before the last step
 static uint64_t g_before_us;
 static bool g_ok;
@@ -42,6 +47,7 @@ static Scene g_scene;                            // of the present tick, for dra
 static void *(*g_name[2])(int);                  // the game's names for items: one, several
 static void *(*g_dodo)(int);
 static char (*g_stacks)(int, int, int);           // tools do not; may be missing
+static char (*g_worn)(int);                      // clothes; may be missing
 static char (*g_modified)(int);                  // a container that can be filled while it is carried: a basket
 
 bool bag_on(void) { return g.on; }
@@ -116,7 +122,6 @@ static void other_side(int to) {
 }
 
 // ---- moving stacks -----------------------------------------------------------------------------------------------------
-static void *objc_class(const char *name) { static void *(*get)(const char *); if (!get) *(void **)&get = so_symbol_any("objc_getClass"); return get ? get(name) : NULL; }
 static void *new_list(void *of) { static void *cls; if (!cls) cls = objc_class("NSMutableArray"); return of ? SEND(cls, "arrayWithArray:", of) : SEND(cls, "array"); }
 static void *last_ones(void *stack, int n) {     // the last n pieces, in a list of their own
     void *l = new_list(NULL);
@@ -130,6 +135,7 @@ static void show(const Scene *s, Place p, void *stack) {                   // on
 bool bag_hold(const Scene *s, int i, int part) {
     void *b = item_at(AT(void *, s->wui, WorldUI_inventoryButtons), i), *was = AT(void *, s->wui, WorldUI_selectedInventoryButton);
     if (!b) return false;
+    g_deep = false;
     if (was) { SEND(was, "setHighlighted:", 0); SEND(was, "setHoverSelectedDisabled:", 0); }
     AT(int, s->wui, WorldUI_selectedInventoryIndex) = i;
     AT(void *, s->wui, WorldUI_selectedInventoryButton) = b;
@@ -160,7 +166,6 @@ static bool allowed(const Scene *s, Place to, void *pieces) {              // th
 static bool inside_itself(const Scene *s, Place from, Place to) { return from.side == OWN && to.side == OWN && from.part < 0 && to.i == from.i && to.part != from.part && is_basket(s, from); }
 
 // Takes up to n pieces from one slot to another; ANY: wherever there is room on that side. Returns how many went.
-#define ANY (-9)
 static int move(const Scene *s, Place from, Place to, int n) {
     void *stack = items(s, from), *c = chest_ui(s), *chest = chest_of(s);
     int had = amount(s, from), went = 0;
@@ -208,6 +213,7 @@ static bool swap(const Scene *s, Place a, Place b) {
     if (!x || !y || !amount(s, a) || !amount(s, b) || inside_itself(s, a, b) || inside_itself(s, b, a)) return false;
     if ((a.side == CHEST || b.side == CHEST) && (!chest || INT(chest, "chestType") == PORTAL_CHEST)) return false;
     if (a.side == OWN && b.side == OWN && a.i == b.i && (a.part < 0 || b.part < 0)) return false;                // a basket with a piece of itself
+    if ((is_basket(s, a) && b.part >= 0) || (is_basket(s, b) && a.part >= 0)) return false;                      // no basket goes into a basket this way
     void *xs = new_list(x), *ys = new_list(y);
     for (int k = 0; k < 2; k++) {                // clothes only where they can be worn, and one at a time
         Place to = k ? a : b;
@@ -262,17 +268,35 @@ static bool take(const Scene *s, int n) {
     game_sound("click.wav", 1);
     return true;
 }
+static Place held(const Scene *s) {
+    int i = AT(int, s->wui, WorldUI_selectedInventoryIndex);
+    Place p = { OWN, (int8_t)(i < 0 || i >= SLOTS ? 0 : i), -1 };
+    if (is_basket(s, p)) p.part = (int8_t)(INT(item_at(items(s, p), 0), "selectedSubItemIndex") & 255);
+    return p;
+}
+// With gold slots a basket stands for what is in its gold one, unless he chose something else in it (X twice).
+static bool gold(const Scene *s, int i) { return g_layout.draw == DRAW_GOLD && i > 0 && is_basket(s, (Place){ OWN, (int8_t)i, -1 }) && amount(s, (Place){ OWN, (int8_t)i, QUICK_PART }) > 0; }
+static void hold_gold(const Scene *s) {
+    const Place now = held(s);
+    if (!(g_deep && amount(s, now) > 0) && now.part != QUICK_PART && gold(s, now.i)) bag_hold(s, now.i, QUICK_PART);
+}
 static void after(const Scene *s, Place to) {    // a stack that was put into a slot is the one in his hand
     if (to.side == OWN && to.i > 0) {
         int part = to.part;
-        if (part < 0 && is_basket(s, to)) { void *first = item_at(items(s, to), 0); part = first ? INT(first, "selectedSubItemIndex") & 255 : -1; }
+        if (gold(s, to.i)) part = QUICK_PART;
+        else if (part < 0 && is_basket(s, to)) { void *first = item_at(items(s, to), 0); part = first ? INT(first, "selectedSubItemIndex") & 255 : -1; }
         bag_hold(s, to.i, part);
     }
 }
 static void put(const Scene *s, int n) {
     Place to = g.at;
     if (to.side == HEADS) { game_sound("littlePop.wav", 0.4f); return; }
-    if (same(to, g.from)) { let_go(s); after(s, to); game_sound("click.wav", 0.8f); return; }                     // so X twice: into his hand, also from deep in a basket
+    if (same(to, g.from)) {                      // so X twice: into his hand, also from deep in a basket
+        let_go(s);
+        if (to.side == OWN && to.i > 0 && to.part > QUICK_PART) { bag_hold(s, to.i, to.part); g_deep = true; } else after(s, to);
+        game_sound("click.wav", 0.8f);
+        return;
+    }
     if (n > g.n) n = g.n;
     show(s, g.from, items(s, g.from));
     int went = move(s, g.from, to, n);
@@ -284,28 +308,78 @@ static void put(const Scene *s, int n) {
     g.card_moved = true;
     if (g.n <= 0) g.carrying = false; else show_rest(s);
 }
-// Triangle: to where it belongs. Between a chest and the player; without a chest between slots and baskets; clothes on and off.
+// Triangle: to where it belongs, as Shift and a click do in Minecraft (0.10.3). A chest that is open comes first, then clothes; what is left goes
+// between the gold slots and the blue ones. Gold: a slot that is not a basket, and of each basket the one beside it. When all are full it stays.
+static int into(const Scene *s, Place from, bool gold_ones, bool some_there, int n) {                                                // some_there: only onto stacks of the same; else into empty ones
+    int went = 0;
+    for (int8_t i = 1; i < SLOTS && n > 0; i++) {
+        const bool basket = is_basket(s, (Place){ OWN, i, -1 });
+        if (!gold_ones && !basket) continue;
+        for (int8_t part = !basket ? -1 : gold_ones ? QUICK_PART : 0; part < (basket ? PARTS : 0) && n > 0; part++) {
+            const Place p = { OWN, i, part };
+            if (basket && gold_ones && part != QUICK_PART) break;
+            if ((basket && !gold_ones && part == QUICK_PART) || same(p, from)) continue;
+            const int there = amount(s, p);
+            if (some_there ? !there || type_at(s, p) != g.type : there > 0) continue;
+            const int k = move(s, from, p, n);
+            if (k > 0) { n -= k; went += k; }
+        }
+    }
+    return went;
+}
+static int into_both(const Scene *s, Place from, bool gold_ones, int n) { const int went = into(s, from, gold_ones, true, n); return went + (went < n ? into(s, from, gold_ones, false, n - went) : 0); }
+static bool is_gold(const Scene *s, Place p) { return p.side == OWN && p.i > 0 && (p.part < 0 || p.part == QUICK_PART); }
 static bool quick(const Scene *s, Place from) {
     int n = amount(s, from), went = 0;
     if (n <= 0) return false;
     g.type = type_at(s, from);
     if (chest_ui(s)) {
-        went = move(s, from, (Place){ from.side ^ 1, ANY, -1 }, n);
+        if (from.side == OWN) return move(s, from, (Place){ CHEST, ANY, -1 }, n) > 0;
+        went = into_both(s, from, true, n);
+        if (went < n) went += into_both(s, from, false, n - went);
+        if (went < n) { const int k = move(s, from, (Place){ OWN, ANY, -1 }, n - went); went += k > 0 ? k : 0; }                       // wherever else the game finds room
         return went > 0;
     }
     if (is_basket(s, from)) return false;
     Place to = { OWN, 0, -1 };
     if (from.i > 0) for (to.part = 0; to.part < PARTS && !went; to.part++) went = move(s, from, to, 1);        // something to wear
     if (went) return true;
-    bool to_basket = from.i > 0 && from.part < 0;
-    for (int round = 0; round < 2 && n > 0; round++) for (int8_t i = 1; i < SLOTS && n > 0; i++) {             // first where some of it is, then anywhere free
-        Place p = { OWN, i, -1 };
-        if (i == from.i || is_basket(s, p) != to_basket) continue;
-        if (to_basket) { int k; while (n > 0 && (k = move(s, from, p, n)) > 0) { n -= k; went += k; } }
-        else if (round || type_at(s, p) == g.type) { int k = move(s, from, p, n); if (k > 0) { n -= k; went += k; } }
-    }
-    if (!went && from.i == 0) for (int8_t i = 1; i < SLOTS && !went; i++) if (is_basket(s, (Place){ OWN, i, -1 })) went = move(s, from, (Place){ OWN, i, -1 }, n);
+    went = into_both(s, from, !is_gold(s, from), n);
+    if (from.i == 0 && went < n) went += into_both(s, from, false, n - went);                                 // taken off: gold first, then blue
     return went > 0;
+}
+// New pieces, out of the chest with every item (creative.c): gold slots first, then blue ones, each time first where some of it is. How many went; those are gone from the list.
+static int receive(const Scene *s, void *pieces, Place *at) {
+    void *first = item_at(pieces, 0);
+    if (!g_ok || !first) return 0;
+    const int type = INT(first, "itemType");
+    int all = 0;
+    for (int round = 0; round < 4 && count_of(pieces) > 0; round++) for (int8_t i = 1; i < SLOTS && count_of(pieces) > 0; i++) {
+        const bool gold_ones = round < 2, basket = is_basket(s, (Place){ OWN, i, -1 });
+        if (!gold_ones && !basket) continue;
+        for (int8_t part = !basket ? -1 : gold_ones ? QUICK_PART : QUICK_PART + 1; part < (basket ? gold_ones ? QUICK_PART + 1 : PARTS : 0) && count_of(pieces) > 0; part++) {
+            const Place p = { OWN, i, part };
+            const int there = amount(s, p);
+            if (round & 1 ? there > 0 : !there || type_at(s, p) != type || there >= FULL) continue;
+            if (!allowed(s, p, pieces)) continue;
+            AT(int, s->wui, WorldUI_dragToIndex) = p.i;
+            AT(int, s->wui, WorldUI_dragToSubIndex) = p.part;
+            SEND(s->wui, "acceptDragItems:assignSlot:", pieces, 0);
+            const int went = amount(s, p) - there;
+            if (went <= 0) continue;
+            all += went;
+            *at = p;
+            void *rest = last_ones(pieces, count_of(pieces) - went);
+            SEND(pieces, "setArray:", rest);
+        }
+    }
+    return all;
+}
+int bag_take_new(const Scene *s, void *pieces) {
+    Place at = { OWN, 0, -1 };
+    const int went = receive(s, pieces, &at);
+    if (went > 0) after(s, at);
+    return went;
 }
 // Select, with a chest: all that is in the baskets goes into it. The slots themselves are what he works with and stay; only when
 // there was nothing in the baskets, the stacks of which the chest already has some go from there as well (never tools).
@@ -346,6 +420,83 @@ static void throw_out(const Scene *s) {
 }
 
 // ---- by touch ------------------------------------------------------------------------------------------------------------
+// A stack dropped by a finger on another one: they change places (0.10.4). The game itself only takes the finger's stack back, and between
+// him and a chest it even throws it on the ground. A part of a stack does not swap: the rest is still where it came from.
+static void (*g_own_drop)(void *, void *, int), (*g_chest_drop)(void *, void *);
+static void swap_dropped(void *wui, Place from, Place to, int n) {
+    Scene s = { .wui = wui, .head = AT(void *, wui, WorldUI_currentBlockhead), .world = controls_world() };
+    if (!s.head || !s.world || amount(&s, from) != n) return;
+    g.type = type_at(&s, from);
+    if (!swap(&s, from, to)) { game_sound("littlePop.wav", 0.4f); return; }
+    if (to.side == OWN && to.i > 0) { bag_hold(&s, to.i, to.part); g_deep = to.part > QUICK_PART; }                                  // as the game does with what is dropped into an empty slot
+    game_sound("click.wav", 1);
+    LOGI("bag", "swapped by touch: %d/%d/%d and %d/%d/%d", from.side, from.i, from.part, to.side, to.i, to.part);
+}
+// Dropped on a basket the game puts it with others of its kind, also when those do not stack (tools, baskets): then nothing goes in, and what came
+// out of a chest lies on the ground. So such a thing is sent to the first free part. -1: the game may choose.
+static int free_part(void *wui, Place to, void *pieces) {
+    const Scene s = { .wui = wui, .head = AT(void *, wui, WorldUI_currentBlockhead) };
+    void *first = item_at(pieces, 0);
+    if (!s.head || !first || !g_stacks || to.part >= 0 || !is_basket(&s, to)) return -1;
+    const int type = INT(first, "itemType");
+    if (g_stacks(type, 0, 0)) return -1;
+    for (int8_t k = 0; k < PARTS; k++) if (!amount(&s, (Place){ OWN, to.i, k })) return k;
+    return -1;
+}
+static void own_drop(void *self, void *cmd, int cancelled) {               // -[WorldUI endInventoryDragWasCancelled:]
+    void *c = AT(void *, self, WorldUI_chestUI);
+    const Place from = { OWN, (int8_t)AT(int, self, WorldUI_dragFromIndex), (int8_t)AT(int, self, WorldUI_dragFromSubIndex) };
+    Place to = { OWN, (int8_t)AT(int, self, WorldUI_dragToIndex), (int8_t)AT(int, self, WorldUI_dragToSubIndex) };
+    const int n = count_of(AT(void *, self, WorldUI_dragItems));
+    bool full = false;
+    if (AT(char, self, WorldUI_dragActive) && !(cancelled & 255) && !AT(char, self, WorldUI_dragIsInsideInitialButton) && from.i >= 0 && n > 0) {
+        const bool all = !count_of(AT(void *, self, WorldUI_fromDragSlot));
+        if (to.i >= 0) {
+            const int part = to.i != from.i ? free_part(self, to, AT(void *, self, WorldUI_dragItems)) : -1;
+            if (part >= 0) AT(int, self, WorldUI_dragToSubIndex) = part;
+            else full = all && !YES(self, "canDragCurrentItemsToButtonAtIndex:subIndex:", to.i, to.part);
+        }
+        else if (c && AT(char, c, GameUIView_displayed) && AT(void *, c, ChestUI_currentChest) && AT(int, c, ChestUI_dragToIndex) >= 0) {
+            to = (Place){ CHEST, (int8_t)AT(int, c, ChestUI_dragToIndex), -1 };
+            if (!YES(c, "canDragCurrentItemsToButtonAtIndex:", to.i)) {
+                AT(int, self, WorldUI_dragToIndex) = from.i;               // as if the finger had gone back: nothing falls on the ground
+                AT(int, self, WorldUI_dragToSubIndex) = from.part;
+                AT(char, self, WorldUI_dragIsInsideInitialButton) = 1;
+                AT(int, c, ChestUI_dragToIndex) = -1;
+                AT(void *, c, ChestUI_dragToButton) = AT(void *, c, ChestUI_fromDragSlot) = NULL;
+                full = all;
+            }
+        }
+    }
+    g_own_drop(self, cmd, cancelled);            // puts it back where it was
+    if (full) swap_dropped(self, from, to, n);
+}
+static void chest_drop(void *self, void *cmd) {                            // -[ChestUI endInventoryDrag]
+    void *wui = AT(void *, self, ChestUI_worldUI);
+    const Place from = { CHEST, (int8_t)AT(int, self, ChestUI_dragFromIndex), -1 };
+    Place to = { CHEST, (int8_t)AT(int, self, ChestUI_dragToIndex), -1 };
+    const int n = count_of(AT(void *, self, ChestUI_dragItems));
+    bool full = false;
+    if (AT(char, self, ChestUI_dragActive) && wui && from.i >= 0 && n > 0 && !AT(char, self, ChestUI_dragIsInsideInitialButton)) {
+        const bool all = !count_of(AT(void *, self, ChestUI_fromDragSlot));
+        if (to.i >= 0) full = all && !YES(self, "canDragCurrentItemsToButtonAtIndex:", to.i);
+        else if (AT(int, wui, WorldUI_dragToIndex) >= 0) {
+            to = (Place){ OWN, (int8_t)AT(int, wui, WorldUI_dragToIndex), (int8_t)AT(int, wui, WorldUI_dragToSubIndex) };
+            const int part = free_part(wui, to, AT(void *, self, ChestUI_dragItems));
+            if (part >= 0) AT(int, wui, WorldUI_dragToSubIndex) = part;
+            else if (!YES(wui, "canDragCurrentItemsToButtonAtIndex:subIndex:", to.i, to.part)) {
+                AT(int, self, ChestUI_dragToIndex) = from.i;               // the same
+                AT(char, self, ChestUI_dragIsInsideInitialButton) = 1;
+                full = all;
+            }
+        }
+    }
+    g_chest_drop(self, cmd);
+    if (full) swap_dropped(wui, from, to, n);
+}
+bool bag_hand_open(const Scene *s) { return g_ok && s->wui && AT(char, s->wui, WorldUI_alwaysDisplayAllSubItemsDueToHandTapped); }
+bool bag_hand_box(const Scene *s, Box *b) { const Spot *t = s->wui ? spot_of(button_at(s, (Place){ OWN, 0, -1 })) : NULL; if (t) *b = (Box){ t->x, t->y, t->w, t->h }; return t != NULL; }
+void bag_slots_close(const Scene *s) { if (s && s->wui) { SEND(s->wui, "setAlwaysDisplayAllSubItems:", 0); SEND(s->wui, "closeAllButtons"); } }     // the second forgets the tap on the hand as well
 bool bag_touch_open(const Scene *s, bool *chest) {
     if (!g_ok || g.on) return false;
     *chest = chest_of(s) != NULL;
@@ -355,11 +506,58 @@ bool bag_touch_open(const Scene *s, bool *chest) {
 }
 int bag_store_all(const Scene *s) { int n = chest_of(s) ? store_all(s) : 0; LOGI("bag", "stored %d pieces, by touch", n); return n; }
 static const Place *slot_under(float x, float y) {
-    for (int i = g_n - 1; i >= 0; i--) if (g_all[i].p.side == OWN && !is_hand(g_all[i].p) && x >= g_all[i].s.x && x < g_all[i].s.x + g_all[i].s.w && y >= g_all[i].s.y && y < g_all[i].s.y + g_all[i].s.h) return &g_all[i].p;
+    for (int i = g_n - 1; i >= 0; i--) if (g_all[i].p.side != HEADS && !is_hand(g_all[i].p) && x >= g_all[i].s.x && x < g_all[i].s.x + g_all[i].s.w && y >= g_all[i].s.y && y < g_all[i].s.y + g_all[i].s.h) return &g_all[i].p;
     return NULL;
 }
 bool bag_slot_under(float x, float y) { return slot_under(x, y) != NULL; }
-void bag_throw_under(const Scene *s, float x, float y) { const Place *p = slot_under(x, y); if (p) drop(s, *p, amount(s, *p)); }
+void bag_throw_under(const Scene *s, float x, float y) {
+    const Place *at = slot_under(x, y);
+    if (!at) return;
+    Place from = *at, by = { OWN, -1, -1 };
+    if (amount(s, from) <= 0) { game_sound("littlePop.wav", 0.4f); return; }
+    if (from.side == CHEST) {                    // the game can only throw out what he has: so by way of an empty slot of his
+        for (int8_t i = 1; i < SLOTS && by.i < 0; i++) {
+            if (!amount(s, (Place){ OWN, i, -1 })) by = (Place){ OWN, i, -1 };
+            else if (is_basket(s, (Place){ OWN, i, -1 })) for (int8_t k = 0; k < PARTS && by.i < 0; k++) if (!amount(s, (Place){ OWN, i, k })) by = (Place){ OWN, i, k };
+        }
+        g.type = type_at(s, from);
+        if (by.i < 0 || move(s, from, by, amount(s, from)) <= 0) { refuse(s, from); return; }
+        from = by;
+    }
+    drop(s, from, amount(s, from));
+}
+void bag_touch_show(const Scene *s) {
+    if (!g_ok || !s->wui || AT(char, s->wui, WorldUI_alwaysDisplayAllSubItemsDueToHandTapped)) return;
+    AT(char, s->wui, WorldUI_alwaysDisplayAllSubItemsDueToHandTapped) = 1;
+    void *row = AT(void *, s->wui, WorldUI_inventoryButtons);
+    for (int i = 0, n = count_of(row); i < n; i++) SEND(item_at(row, i), "setAlwaysDisplaySubItems:", 1);
+}
+static bool around(int side, Box *b) {
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (int i = 0; i < g_n; i++) {
+        if (g_all[i].p.side != side || is_hand(g_all[i].p)) continue;
+        const Spot *t = &g_all[i].s;
+        x0 = fminf(x0, t->x); y0 = fminf(y0, t->y); x1 = fmaxf(x1, t->x + t->w); y1 = fmaxf(y1, t->y + t->h);
+    }
+    *b = (Box){ x0, y0, x1 - x0, y1 - y0 };
+    return x1 > x0;
+}
+void bag_glow_all(uint32_t argb) {
+    Box b;
+    for (int side = OWN; side <= CHEST; side++) if (around(side, &b)) overlay_glow(b.x + 2, b.y + 2, b.w - 4, b.h - 4, argb, 0.6f + 0.3f * pulse());
+}
+int bag_boxes(const Scene *s, Box *to, int most) {
+    int n = 0, count;
+    Box b;
+    if (around(OWN, &b)) to[n++] = b;
+    if (around(CHEST, &b)) to[n++] = (Box){ b.x - 6, b.y - 50, b.w + 12, b.h + 76 };                       // with its name above and the tip below
+    const Spot *all = spots(&count);
+    for (int i = 0; i < count && n < most - 1; i++) {
+        const Spot *t = &all[i];
+        if (!t->world || t->x > 640 || t->x + t->w < 320) { if (!strcmp(t->action, "blockheadButton:")) { const float name = t->object == button_at(s, (Place){ HEADS, (int8_t)AT(int, s->wui, WorldUI_selectedBlockheadIndex), -1 }) ? 130 : 0; to[n++] = (Box){ t->x < 480 ? t->x : t->x - name, t->y, t->w + name, t->h }; } else if (t->y < 70 && t->w < 80 && t->world && t->x < 200) to[n++] = (Box){ t->x, t->y, t->w, t->h }; }
+    }
+    return n;
+}
 
 // ---- opening and closing -------------------------------------------------------------------------------------------------
 void bag_open(Scene *s) {
@@ -385,9 +583,15 @@ void bag_close(Scene *s) {
     g.on = false;
     LOGI("bag", "inventory closed");
     if (!s || !s->wui) return;
-    if (chest_ui(s)) SEND(s->ui, "hideAnyHideableUI");
-    SEND(s->wui, "setAlwaysDisplayAllSubItems:", 0);
-    SEND(s->wui, "closeAllButtons");
+    hold_gold(s);
+    if (chest_ui(s)) focus_hide(s);
+    bag_slots_close(s);
+}
+
+void bag_forget(void) {                          // the two slots of our own know their world: the next one may be made in the very same place in memory
+    for (int i = 0; i < 2; i++) if (g.card[i]) { SEND(g.card[i], "release"); g.card[i] = NULL; }
+    g.card_ui = NULL;
+    g.on = g.carrying = false;
 }
 
 static void name_of(const Scene *s, Place p, int n, char *to, size_t size) {                                       // "5 MANGOS"; "" for an empty slot
@@ -408,12 +612,6 @@ static void name_it(const Scene *s) {            // the label
     int at = g.carrying ? snprintf(g.name, sizeof g.name, "CARRYING ") : 0;
     name_of(s, p, g.carrying ? g.n : amount(s, p), g.name + at, sizeof g.name - (size_t)at);
     if (!g.name[0] && p.side == OWN && p.i == 0) snprintf(g.name, sizeof g.name, "%s", is_hand(p) ? "EMPTY HAND" : "CLOTHES");
-}
-static Place held(const Scene *s) {
-    int i = AT(int, s->wui, WorldUI_selectedInventoryIndex);
-    Place p = { OWN, (int8_t)(i < 0 || i >= SLOTS ? 0 : i), -1 };
-    if (is_basket(s, p)) p.part = (int8_t)(INT(item_at(items(s, p), 0), "selectedSubItemIndex") & 255);
-    return p;
 }
 bool bag_next(const Scene *s, int step) {        // through the row beside the world; of a basket only its gold slot (quick.h), or all four
     Place list[SLOTS * PARTS], now = held(s);
@@ -438,6 +636,15 @@ bool bag_next(const Scene *s, int step) {        // through the row beside the w
     now = list[((at + step) % n + n) % n];
     return bag_hold(s, now.i, now.part);
 }
+int bag_to_shop(const Scene *s) {               // as a tap on a slot does while the window of his shop is open
+    const Place p = held(s);
+    void *shop = AT(void *, s->wui, WorldUI_tradingPostSellUI);
+    if (!g_ok || !shop || amount(s, p) <= 0) return 0;
+    const int went = INT(shop, "acceptDragItems:assignSlot:", new_list(items(s, p)), 1);
+    if (went > 0) SEND(s->head, "removeInventoryItemsFromIndex:fromSubIndex:count:", p.i, p.part, went);
+    LOGI("bag", "%d pieces of what he holds are in the shop now", went);
+    return went > 0 ? went : 0;
+}
 void bag_undo_next(const Scene *s) { bag_hold(s, g_before.i, g_before.part); g_before_us = 0; }
 void bag_empty_hand(const Scene *s) {
     Place now = held(s);
@@ -457,7 +664,15 @@ void bag_enter(const Scene *s, float y) {
     g.steps = (Steps){ -creative_way(), 0, 0.34f };                       // the push that brought him here is used up
     name_it(s);
 }
-void bag_leave(void) { if (!g.on) return; let_go(g_scene.wui ? &g_scene : NULL); g.on = false; }
+void bag_leave(void) {
+    if (!g.on) return;
+    const Scene *s = g_scene.wui ? &g_scene : NULL;
+    let_go(s);
+    g.on = false;
+    if (!s || chest_ui(s)) return;
+    AT(char, s->wui, WorldUI_alwaysDisplayAllSubItemsDueToHandTapped) = 1;                                      // from here on they are open as after a tap on the hand, so another tap closes them
+    SEND(s->wui, "setAlwaysDisplayAllSubItems:", 0);
+}
 bool bag_carrying(void) { return g.on && g.carrying; }
 const char *bag_name(void) { return g.name; }
 void bag_carried(char *to, size_t size) {
@@ -470,12 +685,14 @@ void bag_carried(char *to, size_t size) {
     if (full) snprintf(to + strlen(to), size - strlen(to), " WITH ALL IN IT");
 }
 void bag_put_back(const Scene *s) { let_go(s); name_it(s); }
+void bench_gone(void *pieces) __attribute__((weak));                      // see creative.c
 void bag_give_away(const Scene *s) {
     if (!bag_carrying()) return;
     const Place from = g.from;
     const int had = amount(s, from), n = g.n < had ? g.n : had;
     let_go(s);
     if (n <= 0 || type_at(s, from) != g.type || is_hand(from)) return;
+    if (bench_gone) bench_gone(last_ones(items(s, from), n));
     SEND(s->head, "removeInventoryItemsFromIndex:fromSubIndex:count:", from.i, from.part, n);
     show(s, from, items(s, from));
     LOGI("bag", "gave back %d of %d pieces", had - amount(s, from), had);
@@ -580,7 +797,7 @@ void bag_hints(void) {
     else if (n > 0) {
         hint(PAD_CROSS, "Take");
         if (n > 1 && !with_all) hint(PAD_SQUARE, "Half");
-        if (chest || !is_basket(s, g.at)) hint(PAD_TRIANGLE, chest ? (g.at.side == CHEST ? "To me" : "To chest") : g.at.i == 0 ? "Take off" : "Quick move");
+        if (chest || !is_basket(s, g.at)) hint(PAD_TRIANGLE, chest ? (g.at.side == CHEST ? "To me" : "To chest") : g.at.i == 0 ? "Take off" : g_worn && g_worn(type_at(s, g.at)) ? "Put on" : is_gold(s, g.at) ? "To a blue slot" : "To a gold slot");
     } else if (g.at.side == OWN && g.at.part < 0) hint(PAD_CROSS, "Hold this");
     if (with_all) hint(PAD_SQUARE, "All items");
     hint(PAD_L, NULL);
@@ -598,10 +815,15 @@ bool bag_setup(uintptr_t app) {
         *(void **)&g_name[i] = (void *)(app + know[i].at);
     }
     *(void **)&g_modified = so_symbol_any("_Z41itemTypeSubItemsCanBeModifiedWhileCarried8ItemType");
+    *(void **)&g_worn = so_symbol_any("_Z17itemTypeCanBeWorn8ItemType");
     *(void **)&g_dodo = so_symbol_any("_Z22prefixNameForDodoBreed9DodoBreed");
     *(void **)&g_stacks = so_symbol_any("_Z19itemTypeIsStackable8ItemTypett");
     g_ok = !missing && g_modified;
     if (g_ok) g_spots_front = draw_card;
     else LOGW("bag", "the inventory works by touch only");
+    if (g_ok && *(const uint32_t *)(app + 0xcf3998) >> 16 == 0xe92d && *(const uint32_t *)(app + 0x6e7580) >> 16 == 0xe92d) {
+        *(void **)&g_own_drop = so_hook_arm_keep(app + 0xcf3998, (void *)own_drop);
+        *(void **)&g_chest_drop = so_hook_arm_keep(app + 0x6e7580, (void *)chest_drop);
+    } else LOGW("bag", "stacks do not change places by touch");
     return g_ok;
 }

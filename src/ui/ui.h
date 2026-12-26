@@ -8,7 +8,8 @@
 
 extern const JavaMethodDef g_java_ui[];
 void ui_draw(void);                              // on the game's main thread, before the picture is shown
-bool ui_touch(int kind, float x, float y);       // true: a system alert took it (kind: TouchKind)
+bool ui_in_front(void);                          // a system alert, or a screen of ours: it gets the fingers
+bool ui_touch(int kind, float x, float y);       // true: it took this one (kind: TouchKind)
 bool ui_visible(void);
 typedef struct { void *id; float x, y, w, h; char text[24]; bool field; } UiPlace;          // field: a text that can be changed
 int ui_buttons(UiPlace *to, int most);           // the buttons of the pop-up in front, in screen pixels
@@ -29,7 +30,7 @@ void ui_ring(float x, float y, float r, float width, float part, uint32_t argb);
 enum { UI_LSTICK = 100, UI_RSTICK, UI_DPAD };
 
 // gl_overlay.c: lays things over the screen and puts OpenGL back as the game left it. Places in screen pixels, y down.
-enum { OVERLAY_POPUPS, OVERLAY_NAME, OVERLAY_HINTS, OVERLAY_RING, OVERLAY_TOUCH, OVERLAY_CHEST, OVERLAY_CHEST_KIND, OVERLAY_CHEST_NAME, OVERLAY_CHEST_BAR, OVERLAY_PICTURES };
+enum { OVERLAY_POPUPS, OVERLAY_NAME, OVERLAY_HINTS, OVERLAY_RING, OVERLAY_CHEST, OVERLAY_CHEST_KIND, OVERLAY_CHEST_NAME, OVERLAY_CHEST_BAR, OVERLAY_PICTURES };
 void overlay_picture(int slot, const uint32_t *px, int w, int h, float x, float y, float alpha, bool changed);          // premultiplied RGBA
 void overlay_free(int slot);
 unsigned overlay_new_picture(const void *px, int w, int h);                 // an OpenGL picture for the game itself to draw with; it stays

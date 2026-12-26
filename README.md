@@ -2,11 +2,11 @@
 
 Play **your own copy** of The Blockheads on a PS Vita. Fully offline, single player, with buttons or with touch.
 
-**[Download the newest version](https://github.com/Thousandsum4452/blockheads-vita/releases/latest/download/blockheads-vita.vpk)** (alpha) · [All versions](https://github.com/Thousandsum4452/blockheads-vita/releases) · [What's new](CHANGELOG.md)
+**[Download the newest version](https://github.com/Thousandsum4452/blockheads-vita/releases/latest/download/blockheads-vita.vpk)** (alpha) · [All versions](https://github.com/Thousandsum4452/blockheads-vita/releases) · [What's new](CHANGELOG.md) · [Support on Patreon](https://www.patreon.com/thousandsum4452)
 
-Nothing of the game is in this app: you bring your own APK of the Android version, 1.7.6.
+The game itself is not in this app: you bring your own APK of the Android version, 1.7.6.
 
-> **This is an early version.** Make a backup of your worlds before you install a new one (every world has a BACKUP button). 0.9.0 was played on a real Vita without a crash: 57 to 60 pictures a second in most places, about 40 where there is a lot on the screen. Very busy places in a very large world can drop to about 30.
+> **This is an early version.** Make a backup of your worlds before you install a new one (every world has a BACKUP button). 0.10.4 was tried on a real Vita by its maker, and 0.10.2 was played there without a crash. Most places run at 57 to 60 pictures a second; very busy places in a very large world can be slower. Opening a sign or a chest, or flying fast into new ground, can still stop the picture for a moment.
 
 - Everything works **with buttons alone**, and everything works **with touch alone**. The bottom of the screen says what each button does.
 - The camera on the right stick, a map, and L / R for your items.
@@ -68,7 +68,7 @@ No cable? Set "SELECT button" to FTP instead and copy the files over Wi-Fi with 
 
 Everything can be done with buttons alone, and everything can be done with touch alone. The bottom of the screen always says what the
 buttons do at that moment. Pause menu, **Controls** has two pages (L / R): **Buttons**, where every button can be changed, and
-**Options** for everything else, such as **Button hints** on or off. **Info: how to play** has six short pages.
+**Options** for everything else, such as **Button hints** on or off and the **Transparency** of those hints. **Info: how to play** has seven short pages, the last one with the credits.
 
 **In a world**
 
@@ -98,7 +98,7 @@ Photos are PNG files in `ux0:data/blockheads/photos`.
 | D-pad | Go to a slot |
 | Cross | Pick up a stack / put it down. Put into the bar on the right side, it is also in your hand |
 | Square | Take half / put down one |
-| Triangle | Quick move: to the chest and back; without a chest between bar and baskets; clothes on and off |
+| Triangle | Quick move. With a chest: into it, or out of it (gold slots first, then blue ones). Without: clothes on and off, everything else between the gold and the blue slots. All full: it stays |
 | L / R | To the other side: your things / the chest. Without a chest: to your Blockheads (Cross on one again: Sleep and needs) |
 | Select | Without a chest: throw out the stack the picker is on, or what you carry. With a chest: store all that is in your baskets (nothing in the baskets: the stacks of which the chest already has some; never tools) |
 | Circle | Put back what you carry; again: close |
@@ -130,7 +130,7 @@ Triangle opens a chest with every item, and your own slots and baskets open besi
 
 In your own slots everything works as always. Too much of something? Pick it up with Cross, go over to the chest with it and press Cross again: it is gone then.
 
-By touch: tap the hand, **ALL ITEMS**. Tap one of the pictures at the top for its page, tap an item, then **TAKE ONE** or **FULL STACK** (tapping it
+By touch: tap the hand, and it opens together with your inventory; tap the hand again to close both. Tap one of the pictures at the top for its page, tap an item, then **TAKE ONE** or **FULL STACK** (tapping it
 twice takes one); drag to scroll. Your own things can be dragged around meanwhile. Not in the chest, because the game makes them in
 another way: animals in cages, mixed paint colours, and paintings.
 
@@ -142,8 +142,8 @@ another way: animals in cages, mixed paint colours, and paintings.
 | Zoom, map | Two fingers together or apart |
 | Character page | Tap the picture of your Blockhead on the left |
 | Other Blockhead | Tap his picture |
-| Inventory | Tap the hand: all baskets and clothes open. Drag things to where they should go |
-| Throw something away | Tap the hand, **THROW AWAY**, then the item |
+| Inventory | Tap the hand: all baskets and clothes open. Drag things to where they should go; dropped on another item, the two change places |
+| Throw something away | Tap the hand, **THROW AWAY**, then each item, then **DONE**. Or drag it out of the inventory |
 | Put your baskets into a chest | Open the chest, **STORE ALL** |
 | Save and close | Pause menu, **SAVE & QUIT** (press twice). In the list of worlds: **CLOSE GAME** |
 
@@ -169,7 +169,7 @@ Names and signs are typed with the Vita's own keyboard. On a sign Enter begins a
 - **Hold Triangle**: the character page, or nothing.
 - **Other character**: hold L or R (standard), L / R while the character page is open, both, or off.
 
-- The arrows on the screen go away while you use the stick and come back when you touch the screen (this can be changed too).
+- The arrows on the screen go away while you use the stick and come back when you touch the screen (Controls, Options, **Screen arrows**). Never want them? Switch off **Blockhead D-pad** in the game's own Options, Control options: walking with the stick still works.
 - **Hold START + SELECT for one second** to save and close, or pause menu, **SAVE & QUIT**.
 - **After the Vita has slept**, a stick is only believed once it has been seen at rest. One that pushes by itself is ignored.
 - The world is saved by itself every 20 seconds, and when you leave it. If you close it from the home screen, at most the last 20 seconds are lost.
@@ -212,7 +212,7 @@ Pause menu, **Controls**, Options, **Picture**:
 
 [Open an issue](https://github.com/Thousandsum4452/blockheads-vita/issues/new/choose). **It works much better with the log and a screenshot:** they show what went wrong, without them it is mostly guessing.
 
-- **The log:** `ux0:data/blockheads/log.txt` is this run, `log.old.txt` the run before. Copy them right after it happens, because every start begins a new one.
+- **The log:** `ux0:data/blockheads/log.txt` is this run, `log.old.txt` the run before, `log.old2.txt` the one before that, and so on: ten are kept.
 - **A screenshot:** hold the PS button and press START. You find the picture in the Photos app. A photo or a short video made with your phone is fine too.
 - **What you did just before**, and how big your world is.
 
@@ -241,11 +241,16 @@ This only exists because of the work of many others.
 - **[bythos14](https://github.com/bythos14)** makes kubridge and SceShaccCgExt. Without kubridge the game's code couldn't run at all.
 - **[TheFloW](https://github.com/TheOfficialFloW)** makes VitaShell, and showed with his ports that Android games can run on a Vita.
 - **yifanlu** and the taiHEN developers, **the VitaSDK team**, **Eric Biggers** (libdeflate), and the people behind **FFmpeg, FreeType, libpng and zlib**.
+- **Clammy_VI**, artist and contributor to Blockheads Vita.
 - Everybody who tests and sends a log.
 
 The full list with licences is in [THIRD-PARTY.md](THIRD-PARTY.md). These people didn't make or check Blockheads Vita. Please don't take problems with it to them.
 
 Blockheads Vita is made by **Thousandsum4452**, with a lot of help from AI.
+
+## Support the project
+
+Blockheads Vita is free and stays free. If you want to support the work on it, you can do that on **[Patreon](https://www.patreon.com/thousandsum4452)**. It is a gift: nothing in the app is locked, and nobody gets anything extra. It goes to the maker of this port, not to the makers of The Blockheads.
 
 ## For developers
 
@@ -255,4 +260,4 @@ Blockheads Vita is made by **Thousandsum4452**, with a lot of help from AI.
 
 Our own code is under the [MIT licence](LICENSE). The finished app as a whole is under the GNU GPL 3, because one of the libraries in it is: see [THIRD-PARTY.md](THIRD-PARTY.md).
 
-**This is an unofficial, free fan project.** The Blockheads belongs to Majic Jungle Software and Noodlecake Studios. They didn't make, approve or support this project. PS Vita is a trademark of Sony Interactive Entertainment. No code, pictures, sounds or other files of the game are in this project.
+**This is an unofficial, free fan project.** The Blockheads belongs to Majic Jungle Software and Noodlecake Studios. They didn't make or support this project. PS Vita is a trademark of Sony Interactive Entertainment. The icon, the logo and the background of the app are pictures of The Blockheads by Majic Jungle Software, used with the permission of its creator. No other pictures, code, sounds or files of the game are in this project.

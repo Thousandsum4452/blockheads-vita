@@ -5,8 +5,10 @@
 #include "../src/loader/so_loader.h"
 #include <stdint.h>
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct { int x, y; } Pos;
 static void *(*g_send)(void *, void *, ...);
@@ -142,7 +144,11 @@ static void tutorial_tick(unsigned long picture, void *controller) {
     g_send = (void *(*)(void *, void *, ...))so_symbol_any("objc_msgSend"); g_sel = (void *(*)(const char *))so_symbol_any("sel_registerName");
     void *world = field(field(controller, "EvolutionViewController.gameView"), "GameView.world"), *t = world ? SEND(world, "tutorial") : NULL;
     printf("TUTORIAL picture %lu: step %d%s\n", picture, k, t ? "" : ", no tutorial here");
+    struct timespec c0, c1;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c0);
     if (t) SEND(t, "showAlertForState:", k);
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c1);
+    printf("TUTORIAL step %d: %.1f ms of the processor\n", k, (double)(c1.tv_sec - c0.tv_sec) * 1e3 + (double)(c1.tv_nsec - c0.tv_nsec) / 1e6);
 }
 void heavy_tick(unsigned long picture, void *controller) {
     tutorial_tick(picture, controller);
@@ -161,7 +167,7 @@ void heavy_tick(unsigned long picture, void *controller) {
         g_wide = *(int *)((char *)g_world + iv("World.worldWidthMacro")) * 32;
         g_send_pos(&g_home, g_world, SEL("activeBlockheadPos"));
         LOGI("heavy", "building at %d,%d in a world %d wide", g_home.x, g_home.y, g_wide);
-        n = 0;
+        n = getenv("BH_EACH_FROM") ? atoi(getenv("BH_EACH_FROM")) : 0;
     }
     if (picture % 2) return;
     if (n == 61 || n == 100 || n == 160 || n == 200) {                       // which floors stand
@@ -303,5 +309,74 @@ void tour_tick(unsigned long picture, void *controller) {
         if (s->how == UI && s->type == 7) SEND(ui, "timeCrystalCloseButtonTapped");
         if (s->how == OBJECT || s->how == CHOICE || (s->how == UI && (s->type == 16 || s->type >= 20))) SEND(g_dyn, "removeInteractionObjectAtPos:removeBlockhead:", ((Pos){ wrapx(put.x), put.y }), NULL);
         if (s->how == BENCH || s->how == BENCH_CHOICE) SEND(g_dyn, "removeWorkbenchAtPos:removeBlockhead:", ((Pos){ wrapx(put.x), put.y }), NULL);
+    }
+}
+
+// BH_EACH="PICTURE[:ZOOM]": puts one of each thing there is beside him, one after another, and says how much geometry and how many draws each
+// adds to a picture. BH_EACH_COUNT=N: N of them side by side.
+extern unsigned long still_all_draws(void);
+extern uint64_t still_all_sent(void);
+void each_tick(unsigned long picture, void *controller) {
+    static int n = -1, step, side;
+    static double kb, draws, was_kb, was_draws;
+    static uint64_t b0; static unsigned long d0;
+    static Pos me;
+    static char what[80];
+    const char *e = getenv("BH_EACH");
+    if (!e || !controller || picture < strtoul(e, NULL, 10)) return;
+    if (n < 0) {
+        g_send = (void *(*)(void *, void *, ...))so_symbol_any("objc_msgSend");
+        g_send_pos = (void (*)(Pos *, void *, void *))so_symbol_any("objc_msgSend_stret");
+        g_sel = (void *(*)(const char *))so_symbol_any("sel_registerName");
+        g_class = (void *(*)(const char *))so_symbol_any("objc_getClass");
+        g_tile = (void *(*)(int, int, void *, void *))so_symbol_any("_Z19tileAtWorldPositioniiP9MacroTileP5World");
+        void *view = field(controller, "EvolutionViewController.gameView");
+        g_world = field(view, "GameView.world");
+        if (!g_world) return;
+        g_dyn = SEND(g_world, "dynamicWorld");
+        g_wide = *(int *)((char *)g_world + iv("World.worldWidthMacro")) * 32;
+        g_send_pos(&me, g_world, SEL("activeBlockheadPos"));
+        if (strchr(e, ':')) { *(double *)(void *)((char *)view + iv("GameView.pinchScale")) = atof(strchr(e, ':') + 1); SEND(view, "pinchScaleChanged"); }
+        for (int d = -14; d <= 14; d++) { for (int y = 0; y < 4; y++) { const Pos p = { wrapx(me.x + d), me.y + y }; if (d) { SEND(g_dyn, "removeInteractionObjectAtPos:removeBlockhead:", p, NULL); SEND(g_dyn, "removeWorkbenchAtPos:removeBlockhead:", p, NULL); clear(p.x, p.y); } } fill(me.x + d, me.y - 1, 1048); }
+        n = getenv("BH_EACH_FROM") ? atoi(getenv("BH_EACH_FROM")) : 0;
+        printf("EACH: at %d,%d\n", me.x, me.y);
+        step = -40;
+        return;
+    }
+    step++;
+    if (step == 0) { b0 = still_all_sent(); d0 = still_all_draws(); }
+    if (step == 32) {                            // 32 pictures, as some things flash now and then
+        kb = (double)(still_all_sent() - b0) / 32768; draws = (double)(still_all_draws() - d0) / 32;
+        if (*what) { printf("EACH %-28s %+7.1f KB %+6.1f draws   (%.0f KB, %.0f draws)\n", what, kb - was_kb, draws - was_draws, kb, draws); fflush(stdout); }
+        was_kb = kb; was_draws = draws;
+        *what = 0;
+        const int many = getenv("BH_EACH_COUNT") ? atoi(getenv("BH_EACH_COUNT")) : 1;
+        for (; !*what && n < 2600; n++) for (int k = 0; k < many; k++) {
+            side = side >= 11 ? -11 : side + 1; if (side >= -1 && side <= 1) side = 2;
+            const Pos p = { wrapx(me.x + side), me.y };
+            void *o = NULL;
+            if (n < 1200) { static int (*is)(int); if (!is) *(void **)&is = so_symbol_any("_Z27itemTypeIsInteractionObject8ItemType"); if (!(is(n) & 255) || (n >= 1024 && n < 1043)) break;
+                SEND(g_dyn, "removeInteractionObjectAtPos:removeBlockhead:", p, NULL); clear(p.x, p.y); o = place(n, p.x, p.y); if (o) snprintf(what, sizeof what, "object item %d", n); }
+            else if (n < 1240) { SEND(g_dyn, "removeWorkbenchAtPos:removeBlockhead:", p, NULL); clear(p.x, p.y); bench(n - 1200, p.x, p.y); if (SEND(g_dyn, "workbenchAtPos:", p)) snprintf(what, sizeof what, "bench %d", n - 1200); }
+            else if (n < 1260) { if (n > 1240 && n < 1249) { SEND(g_dyn, "loadNPCAtPosition:type:saveDict:isAdult:wasPlaced:placedByClient:", p, n - 1240, NULL, 1, 1, NULL); snprintf(what, sizeof what, "animal %d", n - 1240); } }
+            else if (n < 1290) { if (n > 1260 && n < 1275) { clear(p.x, p.y); fill(p.x, p.y - 1, 1024 + 24); o = SEND(g_dyn, "loadPlantAtPosition:type:maxAgeGene:growthRateGene:adult:", p, n - 1260, 50, 50, 1); if (o) snprintf(what, sizeof what, "plant %d", n - 1260); } }
+            else if (n < 1320) { if (n > 1290 && n < 1306) { o = SEND(g_dyn, "loadTreeAtPosition:type:maxHeight:growthRate:adultTree:adultMaxAge:", p, n - 1290, 6, 50, 1, 0); if (o) snprintf(what, sizeof what, "tree %d", n - 1290); } }
+            else if (n == 1321) { ADD("addLadder", p.x, p.y, 53); snprintf(what, sizeof what, "ladder"); }
+            else if (n == 1322) { ADD("addDoor", p.x, p.y, 52); snprintf(what, sizeof what, "door"); }
+            else if (n == 1323) { ADD("addColumn", p.x, p.y, 222); snprintf(what, sizeof what, "column"); }
+            else if (n == 1324) { ADD("addStairs", p.x, p.y, 229); snprintf(what, sizeof what, "stairs"); }
+            else if (n == 1325) { ADD("addWindow", p.x, p.y, 58); snprintf(what, sizeof what, "window"); }
+            else if (n == 1326) { ADD("addWire", p.x, p.y, 178); snprintf(what, sizeof what, "wire"); }
+            else if (n == 1327) { ADD("addElevatorMotor", p.x, p.y, 1088); snprintf(what, sizeof what, "elevator motor"); }
+            else if (n == 1328) { ADD("addElevatorShaft", p.x, p.y, 1087); snprintf(what, sizeof what, "elevator shaft"); }
+            else if (n == 1341) { ADD("addColumn", p.x, p.y, 244); snprintf(what, sizeof what, "ice column"); }
+            else if (n == 1342) { ADD("addStairs", p.x, p.y, 253); snprintf(what, sizeof what, "ice stairs"); }
+            else if (n > 1330 && n < 1341) { if (n == 1340) break; SEND(g_dyn, "addPaintingAtPos:ofType:saveDict:placedByClient:clientName:", ((Pos){ p.x, p.y + 1 }), 212 + n - 1331, NULL, NULL, NULL); snprintf(what, sizeof what, "painting %d", 212 + n - 1331); }
+            else if (n > 1350 && n < 1356) { static const int car[] = { 204, 205, 206, 207, 208 }; SEND(g_dyn, "addRailAtPos:ofType:ownedByStation:", p, 201, NULL); o = SEND(g_dyn, "placeTrainCarAtPos:ofType:saveDict:placedByClient:", p, car[n - 1351], NULL, NULL); snprintf(what, sizeof what, "train car %d (%s)", car[n - 1351], o ? "yes" : "no"); }
+            else if (n > 1360 && n < 1380) { static const int lamp[] = { 17, 47, 254, 255, 256, 257, 258, 59, 1045 }; if (n - 1361 >= (int)(sizeof lamp / sizeof *lamp)) break; SEND(g_dyn, "addTorchAtPos:ofType:dataA:dataB:saveDict:placedByClient:", ((Pos){ p.x, p.y + 1 }), lamp[n - 1361], 0, 0, NULL, NULL); snprintf(what, sizeof what, "lamp %d", lamp[n - 1361]); }
+            else if (n >= 1400 && n < 2600) { static int (*is)(int); if (!is) *(void **)&is = so_symbol_any("_Z27itemTypeIsInteractionObject8ItemType"); if (!getenv("BH_EACH_LOOSE") || (n - 1400) % 40) break; SEND(g_dyn, "createFreeBlockAtPosition:ofType:dataA:dataB:subItems:dynamicObjectSaveDict:hovers:playSound:priorityBlockhead:", p, n - 1400 + 1, 0, 0, NULL, NULL, 0, 0, NULL); snprintf(what, sizeof what, "loose %d", n - 1400 + 1); }
+        }
+        if (n >= 2600 && !*what) { printf("EACH: done\n"); fflush(stdout); _exit(0); }
+        step = -14;
     }
 }

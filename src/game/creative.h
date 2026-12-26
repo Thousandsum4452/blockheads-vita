@@ -15,7 +15,7 @@ void creative_forget(void);                      // the world is about to go (fa
 
 bool creative_open(void);                        // the chest with everything
 void creative_show(const Scene *s, bool by_touch);
-void creative_hide(void);
+void creative_hide(const Scene *s);              // s: NULL when the world is gone. His slots close with it, unless bag.c still has them
 void creative_buttons(Scene *s);                 // the buttons are for the chest
 void creative_hints(void);
 bool creative_mine(void);                        // it is open, and the picker is in the player's own slots (bag.c)

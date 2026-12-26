@@ -1,20 +1,22 @@
 // The few EGL calls the game makes itself. There is one drawing context and it is always current.
 #include "egl.h"
+#include "queue.h"
 #include "still.h"
 #include "../game/controls.h"
 #include "../game/game.h"
 #include "../platform/platform.h"
 #include "../ui/ui.h"
 
-void (*g_show_picture)(void);
+void (*g_show_picture)(void), (*g_picture_done)(void);
 int egl_swap(void) {
     still_picture();
     controls_draw();
     ui_draw();                                   // the pop-ups go on top
     controls_draw_over();
     uint64_t t = plat_us();
-    if (g_show_picture) g_show_picture();
+    if (g_show_picture) gq_swap(g_show_picture);
     game_swap_took(plat_us() - t);
+    if (g_picture_done) g_picture_done();
     return 1;
 }
 static void *one(void) { return (void *)0x1001; }

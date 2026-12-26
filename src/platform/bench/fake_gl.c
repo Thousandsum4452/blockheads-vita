@@ -47,7 +47,22 @@ static unsigned g_tex;
 static int g_min[4096];
 static bool tex_log(void) { static int on = -1; if (on < 0) on = getenv("BH_TEX") != NULL; return on; }
 void glBindTexture(unsigned t, unsigned x) { g_bound_tex = x; g_tex = x & 4095; note("BindTexture", t, 0, 0, 0); }
-void glBlendFunc(unsigned s, unsigned d) { note("BlendFunc", s, d, 0, 0); }
+// BH_STATE=PICTURES: what the draws of so many pictures change, on average for one picture: how often each call says something new, and how often what was so already
+typedef struct { const char *name; unsigned long calls, new_; unsigned was[5]; } State;
+static State g_state[] = { { "BlendFunc", 0, 0, { 0 } }, { "Enable", 0, 0, { 0 } }, { "UseProgram", 0, 0, { 0 } }, { "DepthMask", 0, 0, { 0 } }, { "DepthFunc", 0, 0, { 0 } }, { "a program drawn with another blending than its last time", 0, 0, { 0 } } };
+static unsigned g_on[8], g_blend[4096], g_program;
+static void state(int i, unsigned a, unsigned b) { State *s = &g_state[i]; s->calls++; if (s->was[0] != a || s->was[1] != b) { s->new_++; s->was[0] = a; s->was[1] = b; } }
+static void able(unsigned c, unsigned on) { State *s = &g_state[1]; s->calls++; int i = c == 0xBE2 ? 0 : c == 0xB71 ? 1 : c == 0xB44 ? 2 : c == 0xC11 ? 3 : 4; if (g_on[i] != on) { g_on[i] = on; s->new_++; } }
+static void state_draw(void) { State *s = &g_state[5]; unsigned b = g_on[0] ? 1 + g_state[0].was[0] * 4096 + g_state[0].was[1] : 0; s->calls++; if (g_blend[g_program & 4095] != b) { g_blend[g_program & 4095] = b; s->new_++; } }
+void state_picture(void) {
+    static int every = -1, n;
+    if (every < 0) every = getenv("BH_STATE") ? atoi(getenv("BH_STATE")) : 0;
+    if (!every || ++n % every) return;
+    printf("BH_STATE:");
+    for (unsigned i = 0; i < 6; i++) { printf(" %s %lu (new %.1f);", g_state[i].name, g_state[i].calls / (unsigned)every, (double)g_state[i].new_ / every); g_state[i].calls = g_state[i].new_ = 0; }
+    printf("\n");
+}
+void glBlendFunc(unsigned s, unsigned d) { state(0, s, d); note("BlendFunc", s, d, 0, 0); }
 void glBufferData(unsigned t, long n, const void *d, unsigned u) { size_is(g_bound_buf[t == 0x8893], (unsigned)n); if (getenv("BH_DRAWS")) { static int k; const uint16_t *x = d; if (k++ < 80) printf("buffer data: target %#x, %ld bytes, use %#x, buffer %u: %d %d %d %d %d %d %d\n", t, n, u, g_vbo[t & 1], x ? x[0] : -1, x ? x[1] : -1, x ? x[2] : -1, x ? x[3] : -1, x ? x[4] : -1, x ? x[5] : -1, x ? x[6] : -1); } note("BufferData", t, u, d != NULL, 0); g_fake_gl.buffer_bytes += (unsigned long)n; }
 void glClear(unsigned m) { note("Clear", m, 0, 0, 0); g_fake_gl.clears++; }
 void glClearColor(float r, float g, float b, float a) { g_fake_gl.clear_color[0] = r; g_fake_gl.clear_color[1] = g; g_fake_gl.clear_color[2] = b; g_fake_gl.clear_color[3] = a; }
@@ -59,11 +74,11 @@ void glDeleteBuffers(int n, const unsigned *b) { for (int i = 0; i < n; i++) gon
 void glDeleteProgram(unsigned p) { gone(p); }
 void glDeleteShader(unsigned s) { gone(s); }
 void glDeleteTextures(int n, const unsigned *t) { for (int i = 0; i < n; i++) gone(t[i]); }
-void glDisable(unsigned c) { note("Disable", c, 0, 0, 0); }
+void glDisable(unsigned c) { able(c, 0); note("Disable", c, 0, 0, 0); }
 void glDisableVertexAttribArray(unsigned i) { (void)i; }
-void glDrawArrays(unsigned m, int f, int c) { own(c); note("DrawArrays", m, f != 0, 0, 0); g_fake_gl.draws++; g_fake_gl.vertices += (unsigned long)c; }
-void glDrawElements(unsigned m, int c, unsigned t, const void *i) { if (getenv("BH_DRAWS") && g_study_pictures == 700) printf("elements: mode %u, %d of type %#x from buffer %u at %p\n", m, c, t, g_vbo[1], i); own(c * 2 / 3); (void)i; note("DrawElements", m, t, g_vbo[1] != 0, i != NULL); g_fake_gl.draws++; g_fake_gl.indices += (unsigned long)c; }
-void glEnable(unsigned c) { note("Enable", c, 0, 0, 0); }
+void glDrawArrays(unsigned m, int f, int c) { state_draw(); own(c); note("DrawArrays", m, f != 0, 0, 0); g_fake_gl.draws++; g_fake_gl.vertices += (unsigned long)c; }
+void glDrawElements(unsigned m, int c, unsigned t, const void *i) { state_draw(); if (getenv("BH_DRAWS") && g_study_pictures == 700) printf("elements: mode %u, %d of type %#x from buffer %u at %p\n", m, c, t, g_vbo[1], i); own(c * 2 / 3); (void)i; note("DrawElements", m, t, g_vbo[1] != 0, i != NULL); g_fake_gl.draws++; g_fake_gl.indices += (unsigned long)c; }
+void glEnable(unsigned c) { able(c, 1); note("Enable", c, 0, 0, 0); }
 // What the game keeps in its own memory has to be copied for every draw: how much is that?
 static struct { bool on, own; int step; const char *p; } g_at_[16];
 unsigned long g_own_bytes, g_own_draws, g_vbo_draws;
@@ -133,6 +148,7 @@ void *glMapBufferOES(unsigned t, unsigned a) { note("MapBuffer", t, a, 0, 0); re
 void glScissor(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
 void glShaderSource(unsigned s, int n, const char *const *src, const int *len) {
     (void)s;
+    { extern void effects_text(const char *, unsigned long); extern unsigned long g_swaps; if (n == 1 && !len) effects_text(src[0], g_swaps); else if (getenv("BH_EFFECTS")) printf("BH_EFFECTS: a text in %d pieces, length %d\n", n, len ? len[0] : -1); }
     for (int i = 0; i < n; i++) g_fake_gl.shader_bytes += len && len[i] >= 0 ? (unsigned long)len[i] : strlen(src[i]);
 }
 void glTexImage2D(unsigned t, int l, int f, int w, int h, int b, unsigned fm, unsigned ty, const void *p) {
@@ -156,7 +172,7 @@ void glUniform3fv(int l, int n, const float *v) { g_uniforms++; (void)l; (void)n
 void glUniform4fv(int l, int n, const float *v) { g_uniforms++; (void)l; (void)n; (void)v; }
 void glUniformMatrix4fv(int l, int n, unsigned char t, const float *v) { g_uniforms++; (void)l; (void)n; (void)t; (void)v; }
 unsigned char glUnmapBufferOES(unsigned t) { (void)t; return 1; }
-void glUseProgram(unsigned p) { g_programs++; (void)p; }
+void glUseProgram(unsigned p) { g_program = p; state(2, p, 0); g_programs++; (void)p; }
 void glValidateProgram(unsigned p) { (void)p; }
 void glVertexAttribPointer(unsigned i, int s, unsigned t, unsigned char n, int st, const void *p) { i &= 15; g_at_[i].own = !g_vbo[0]; g_at_[i].step = st ? st : s * (t == 0x1406 ? 4 : t == 0x1402 ? 2 : 1); g_at_[i].p = p; note("VertexAttribPointer", (unsigned)s, t, n, g_vbo[0] != 0); }
 void glViewport(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
@@ -176,8 +192,8 @@ void glCopyTexImage2D(int a0, int a1, int a2, int a3, int a4, int a5, int a6, in
 void glCopyTexSubImage2D(int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7) { note("CopyTexSubImage2D", (unsigned)a0, (unsigned)a1, (unsigned)a2, (unsigned)a3); (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7;  }
 void glDeleteFramebuffers(int a0, void *a1) { (void)a0; (void)a1;  }
 void glDeleteRenderbuffers(int a0, void *a1) { (void)a0; (void)a1;  }
-void glDepthFunc(int a0) { note("DepthFunc", (unsigned)a0, 0, 0, 0); (void)a0;  }
-void glDepthMask(int a0) { note("DepthMask", (unsigned)a0, 0, 0, 0); (void)a0;  }
+void glDepthFunc(int a0) { state(4, (unsigned)a0, 0); note("DepthFunc", (unsigned)a0, 0, 0, 0); (void)a0;  }
+void glDepthMask(int a0) { state(3, (unsigned)a0, 0); note("DepthMask", (unsigned)a0, 0, 0, 0); (void)a0;  }
 void glDepthRangef(float a0, float a1) { (void)a0; (void)a1;  }
 void glFinish(void) { note("Finish", 0, 0, 0, 0); }
 void glFlush(void) {  }

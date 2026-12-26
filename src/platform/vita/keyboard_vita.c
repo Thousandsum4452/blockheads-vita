@@ -26,6 +26,7 @@ static void narrow(const SceWChar16 *w, char *o, size_t n) {               // an
     size_t k = 0;
     for (; *w && k + 4 < n; w++) {
         uint32_t c = *w;
+        if (c >= 0xd800 && c < 0xe000) continue; // half of a letter beyond 16 bits: the game has none of those, and half a letter would be no text at all
         if (c < 0x80) o[k++] = (char)c;
         else if (c < 0x800) { o[k++] = (char)(0xc0 | c >> 6); o[k++] = (char)(0x80 | (c & 63)); }
         else { o[k++] = (char)(0xe0 | c >> 12); o[k++] = (char)(0x80 | (c >> 6 & 63)); o[k++] = (char)(0x80 | (c & 63)); }

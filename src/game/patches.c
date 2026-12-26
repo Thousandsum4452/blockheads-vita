@@ -121,6 +121,18 @@ static void doors_inside(void) {
     for (int i = 0; i < 2; i++) { const uint32_t w = LESS; plat_code_write((void *)(b + at[i]), &w, 4); plat_flush_code((void *)(b + at[i]), 4); }
 }
 
+// Where he is told to put something there is a box with a picture of it until he is there. The box for a rail lay flat on the ground, a quarter turn from
+// all others: seen from the side it was a line, and from above it was empty, because its picture shows its back. Now it stands up like the others.
+static void rail_box(void) {
+    enum { NOT_A_RAIL = 0x1a00005f, NEVER = 0xea00005f };                   // bne, b: over the quarter turn
+    const uintptr_t b = base_of("libApplication.so"), at = b + 0xc594dc;
+    if (!b) return;
+    if (*(const uint32_t *)at != NOT_A_RAIL || *(const uint32_t *)(at - 4) != 0xe35000c7u /* cmp r0, #199: the rail */) { LOGW("patch", "rails: not the code expected; left alone"); return; }
+    const uint32_t w = NEVER;
+    plat_code_write((void *)at, &w, 4);
+    plat_flush_code((void *)at, 4);
+}
+
 // Study aid: BH_TRACE="name=0xaddress;..." (libApplication; "S:", "C:", "F:" or "V:" before a name means libSystem,
 // CoreFoundation, Foundation or libv, and a $ in a V: name that the first argument is text; tools/trace.py makes the list for methods) logs each function and its arguments when it starts. Needs a first pair of instructions that do not use pc.
 // OpenAL "converts" every sound it is given from 16 bits to 16 bits, one sample and four function calls at a time.
@@ -195,6 +207,7 @@ void patches_apply(void) {
     g_msg = (void *(*)(void *, void *))so_symbol_any("objc_msgSend");
     g_sel = (void *(*)(const char *))so_symbol_any("sel_registerName");
     doors_inside();
+    rail_box();
     replace("libApplication.so", "checkGDPR", 0xcb4174, 0xe92d4c70u, (void *)check_consent);
     replace("libCoreGraphics.so", "missing fonts", 0xa5dc0, 0xe92d4800u, (void *)font_by_name);
     replace("libOpenAL.so", "copying sounds", 0xa51c, 0xe92d4800u, (void *)copy_samples);

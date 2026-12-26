@@ -72,10 +72,11 @@ static const char g_default[] =
     "# Blockheads Vita settings. Change a word after the = sign, save, and start the game again.\r\n\r\n"
     "# Pictures a second: auto (as many as the Vita manages, up to 60) or 30 (steady, uses the least battery)\r\nfps=auto\r\n\r\n"
     "# power: auto slows the processor down while the game does not need all of it; full keeps it at full speed\r\npower=auto\r\n\r\n"
+    "# drawing: two processors, or one (as it was until 0.10.1; only when pictures go wrong)\r\ndrawing=two\r\n\r\n"
     "# log: normal, or detailed (slower; only when asked for)\r\nlog=normal\r\n";
 
 Settings settings_load(void) {
-    Settings s = { 0, true, false };
+    Settings s = { 0, true, false, false };
     char path[256], line[256];
     snprintf(path, sizeof path, "%s/settings.txt", plat_data_dir());
     FILE *f = fopen(path, "rb");
@@ -87,6 +88,7 @@ Settings settings_load(void) {
         char key[32], val[32];
         if (sscanf(line, " %31[a-z] = %31[a-zA-Z0-9]", key, val) != 2) continue;
         if (!strcmp(key, "fps")) s.fps = !strcmp(val, "60") ? 60 : !strcmp(val, "30") ? 30 : 0;
+        if (!strcmp(key, "drawing")) s.one_thread = strcmp(val, "one") == 0;                     // "one": on the game's own thread, as until 0.10.1
         if (!strcmp(key, "power")) s.low_power = strcmp(val, "full") != 0;
         if (!strcmp(key, "log")) s.detailed_log = !strcmp(val, "detailed");
     }

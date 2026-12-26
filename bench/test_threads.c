@@ -9,6 +9,10 @@
 #include <time.h>
 
 #define NT 8
+// What the files linked with this one look for in others.
+#include <signal.h>
+bool bench_watch_hit(siginfo_t *si, void *ctx); bool bench_watch_hit(siginfo_t *si, void *ctx) { (void)si; (void)ctx; return false; }
+unsigned g_map_files, g_map_failed;
 static int (*lock_)(uint32_t *), (*trylock_)(uint32_t *), (*unlock_)(uint32_t *), (*minit)(uint32_t *, const int *), (*mdestroy)(uint32_t *);
 static int (*cwait)(uint32_t *, uint32_t *), (*ctimed)(uint32_t *, uint32_t *, const int32_t *), (*csignal)(uint32_t *), (*cbroadcast)(uint32_t *);
 static int (*create)(uint32_t *, const void *, void *(*)(void *), void *), (*join)(uint32_t, void **), (*detach)(uint32_t);

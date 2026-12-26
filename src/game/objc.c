@@ -54,6 +54,7 @@ void press(void *button) {
     SEND(button, "startTouch:", x, y);
     SEND(button, "endTouch:", x, y);
 }
+void *objc_class(const char *name) { static void *(*get)(const char *); if (!get) *(void **)&get = so_symbol_any("objc_getClass"); return get ? get(name) : NULL; }
 void *objc_text(const char *utf8) { return g_make_text(NULL, utf8, UTF8); }
 const char *text_of(void *string, char *to, int size) {
     if (!string || !g_read_text(string, to, size, UTF8)) to[0] = 0;

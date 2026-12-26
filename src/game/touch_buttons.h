@@ -9,4 +9,4 @@ void touch_buttons_setup(uintptr_t app);
 void touch_buttons_pause(void *pause);            // a pause menu was just made
 void touch_buttons_tick(const Scene *s, bool playing);                     // playing: out in the world by touch, nothing in the way
 bool touch_buttons_took(TouchKind kind, TouchPoint p);                     // true: this finger was for one of them
-void touch_buttons_draw(void);
+void touch_buttons_forget(void);                  // the world is about to go

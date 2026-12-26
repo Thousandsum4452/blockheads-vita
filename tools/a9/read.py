@@ -5,7 +5,7 @@ import bisect, collections, json, os, re, subprocess, sys
 import os; HOME = os.environ.get('BH_HOME', os.path.expanduser('~/blockheads-dev'))      # see docs/DEVELOPING.md
 LIBS = HOME+'/blockheads/apk/lib/armeabi-v7a'
 pics = None; mods = []
-for i, l in enumerate(open(os.environ.get('A9_MAP', '/tmp/a9-map.txt'))):
+for i, l in enumerate(open(os.environ.get('A9_MAP', '/tmp/h1/a9-map.txt'))):
     if i == 0: pics = int(l); continue
     a, s, n = l.split(); mods.append((int(a, 16), int(s, 16), n))
 if os.environ.get('A9_PICS'): pics = int(os.environ['A9_PICS'])
@@ -22,7 +22,16 @@ for b, s, n in mods:
     if n == 'libApplication.so':
         t.update({v & ~1: k for k, v in json.load(open(HOME+'/blockheads/objc.json')).items()})
     T[n] = sorted(t.items())
-exe = os.environ.get('A9_EXE', '/tmp/bh-070/run_game'); E = sorted(syms(exe).items())
+exe = os.environ.get('A9_EXE', '/tmp/h1/bh-070/run_game'); E = sorted(syms(exe).items())
+C = []                                           # the C library and its mathematics
+try:
+    seen = {}
+    for l in open(os.environ.get('A9_LIBS', '/tmp/h1/a9-libs.txt')):
+        p = l.split()
+        if len(p) > 5 and '.so' in p[5] and p[5] not in seen: seen[p[5]] = int(p[0].split('-')[0], 16) - int(p[2], 16)
+    for f, base in seen.items(): C += [(a + base, n) for a, n in syms(f if os.path.exists(f) else '/usr/arm-linux-gnueabihf' + f).items()]
+    C.sort()
+except OSError: pass
 names = {}
 def look(t, x):
     i = bisect.bisect(t, (x, '~')) - 1
@@ -37,11 +46,11 @@ def name(x, exact=True):
             r = f if o == 0 else f'{short}+{x - b:#x}' + (f' ({f}+{o:#x})' if o < 0x4000 else '')
             if not exact: r = f
     if r is None:
-        f, o = look(E, x); r = ('ours:' + f if x < 0x3000000 else f'libc:{x:#x}') + ('' if o == 0 or not exact or x >= 0x3000000 else f'+{o:#x}')
+        f, o = look(E, x); r = ('ours:' + f if x < 0x3000000 else f'libc:{look(C, x)[0]}' if C else f'libc:{x:#x}') + ('' if o == 0 or not exact or x >= 0x3000000 else f'+{o:#x}')
     names[k] = r
     return r
 N = {}; kids = collections.defaultdict(list); tbs = []
-for l in open(os.environ.get('A9_TXT', '/tmp/a9.txt')):
+for l in open(os.environ.get('A9_TXT', '/tmp/h1/a9.txt')):
     p = l.split()
     if p[0] == 'N': i, par, e, t, n, c, w, m1, m2 = int(p[1]), int(p[2]), int(p[3], 16), *map(int, p[4:10]); N[i] = [par, e, t, n, c, w, m1, m2]; kids[par].append(i) if i else None
     else: tbs.append((int(p[1], 16), int(p[2], 16), int(p[3]), int(p[4])))

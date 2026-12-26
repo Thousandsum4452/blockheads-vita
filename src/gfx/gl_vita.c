@@ -1,6 +1,10 @@
 // vitaGL for this game: starting it, and the few calls that need something beyond gl_syms.c / gl_more.c.
 // The library is a variant of vitaGL that keeps compiled shaders on the memory card (tools/build_vitagl.sh).
 #include "gl_vita.h"
+#include "effects.h"
+#include "lean.h"
+#include "measure.h"
+#include "turn.h"
 #include "../game/camera.h"
 #include "../android/bionic.h"
 #include "../core/log.h"
@@ -94,6 +98,8 @@ static void shader_source(GLuint sh, GLsizei n, const GLchar *const *src, const 
     if (!s) { glShaderSource(sh, n, src, len); return; }
     for (int i = 0; i < n; i++) { size_t l = len && len[i] >= 0 ? (size_t)len[i] : strlen(src[i]); memcpy(p, src[i], l); p += l; }
     *p = 0;
+    char *lean = lean_for(s);                    // ours, when it could be made (lean.h)
+    if (lean) { free(s); s = lean; }
     if (strstr(s, g_shader_fixes[0].find))
         for (size_t i = 0; i < sizeof g_shader_fixes / sizeof g_shader_fixes[0]; i++) s = replaced(s, g_shader_fixes[i].find, g_shader_fixes[i].put);
     if (strstr(s, "gl_FragColor = sizeOpacity;")) s = replaced(s, "varying highp vec4 outTexCoord;", "");      // Star.fsh
@@ -115,6 +121,41 @@ static void link_program(GLuint p) {             // vitaGL compiles both parts h
     else LOGD("gl", "shader program %u ready in %u ms", p, ms);
     if (g_gfx_programs) g_gfx_programs(g_linked);
 }
+// All of the game's effects, once per installation, before its first picture (effects.h). The compiler works on this thread, as it does when the
+// game asks; nothing else happens meanwhile, and the memory it needs is there now, before the pictures and the world are.
+static bool g_turn, g_is_turned;                 // pictures in the chip's own order (measure.h); g_is_turned: the one that is bound got all its sizes already
+static bool turned(const uint32_t *px, int w, int h), as_always(const uint32_t *px, int w, int h);
+static unsigned link_texts(const char *vertex, const char *fragment) {     // for measure.c: exactly these
+    const GLchar *const text[2] = { vertex, fragment };
+    const GLuint part[2] = { glCreateShader(GL_VERTEX_SHADER), glCreateShader(GL_FRAGMENT_SHADER) }, p = glCreateProgram();
+    GLint ok = 0;
+    for (int i = 0; i < 2; i++) { glShaderSource(part[i], 1, &text[i], NULL); glCompileShader(part[i]); glAttachShader(p, part[i]); }
+    glLinkProgram(p);
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    for (int i = 0; i < 2; i++) glDeleteShader(part[i]);
+    if (!ok) glDeleteProgram(p);
+    return ok ? p : 0;
+}
+static bool make_effect(const char *name, const char *vertex, const char *fragment) {
+    (void)name;
+    const GLchar *const text[2] = { vertex, fragment };
+    const GLuint part[2] = { glCreateShader(GL_VERTEX_SHADER), glCreateShader(GL_FRAGMENT_SHADER) }, p = glCreateProgram();
+    GLint ok = 0;
+    for (int i = 0; i < 2; i++) { shader_source(part[i], 1, &text[i], NULL); glCompileShader(part[i]); glAttachShader(p, part[i]); }
+    glLinkProgram(p);                            // makes both and writes them to the card, or finds them there
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    for (int i = 0; i < 2; i++) glDeleteShader(part[i]);
+    glDeleteProgram(p);
+    return ok != 0;
+}
+extern const char *bh_vgl_sums;                  // in our variant of vitaGL
+void gfx_effects(void (*progress)(int done, int all)) {
+    char path[128];
+    bh_vgl_sums = lean_sums;
+    snprintf(path, sizeof path, "%s/shaders", plat_data_dir());
+    effects_prepare(path, make_effect, progress);
+    g_turn = gfx_measure(path, &(Measure){ link_texts, as_always, turned });
+}
 static void validate_program(GLuint p) { (void)p; }        // vitaGL has none; the game ignores the result
 
 // ---- small differences -------------------------------------------------------------------------------------------
@@ -133,24 +174,37 @@ extern const void *bh_vgl_half;
 extern int bh_vgl_half_w, bh_vgl_half_h, bh_vgl_smaller;
 static bool g_smaller;
 static void tex_parameter(GLenum target, GLenum what, GLint v) { if (what == 0x8191) g_smaller = v != 0; else glTexParameteri(target, what, v); }
-static void half(uint8_t *to, const uint8_t *from, int w, int h) {         // w is a multiple of 8
-    for (int y = 0; y + 1 < h; y += 2) {
-        const uint8_t *a = from + (size_t)y * (size_t)w * 4, *b = a + (size_t)w * 4;
-        for (int x = 0; x + 4 <= w; x += 4, a += 16, b += 16, to += 8) {
-            const uint8x16_t p = vld1q_u8(a), q = vld1q_u8(b);
-            const uint16x8_t l = vaddl_u8(vget_low_u8(p), vget_low_u8(q)), r = vaddl_u8(vget_high_u8(p), vget_high_u8(q));
-            vst1_u8(to, vrshrn_n_u16(vcombine_u16(vadd_u16(vget_low_u16(l), vget_high_u16(l)), vadd_u16(vget_low_u16(r), vget_high_u16(r))), 2));
-        }
+// Those pictures (all the ground is drawn from them) are also kept in the order the chip likes best, when it said that it is quicker so (measure.h).
+extern void *bh_vgl_turned(int w, int h, int levels);
+static bool turned(const uint32_t *px, int w, int h) {
+    int levels = 1;
+    while (w >> levels >= 8 && h >> levels >= 8) levels++;
+    uint32_t *half = malloc((size_t)w * (size_t)h);                        // the next smaller size, made from the one before in the same place
+    uint32_t *to = half ? bh_vgl_turned(w, h, levels) : NULL;
+    for (int i = 0; to && i < levels; i++, w /= 2, h /= 2) {
+        turn_rgba(to, px, w, h);
+        to += (size_t)w * (size_t)h;
+        if (i + 1 < levels) half_rgba(half, px, w, h);
+        px = half;
     }
+    free(half);
+    return to != NULL;
 }
 static void no_half(void) { free((void *)bh_vgl_half); bh_vgl_half = NULL; }
 static void tex_image(GLenum target, GLint level, GLint kind, GLsizei w, GLsizei h, GLint border, GLenum format, GLenum type, const void *px) {
     uint64_t t = plat_us();
     no_half();
     const bool large = level == 0 && g_smaller && (w > 1024 || h > 1024);
+    g_is_turned = level == 0 && g_turn && g_smaller && px && w * h >= 256 * 256 && turn_fits(w, h) && format == GL_RGBA && type == GL_UNSIGNED_BYTE && kind == GL_RGBA && turned(px, w, h);
+    if (g_is_turned) {
+        g_smaller = false;
+        waited(WAIT_TEXTURES, t);
+        if (large) LOGI("gl", "a picture of %dx%d, turned, took %u ms to the graphics chip", w, h, (unsigned)((plat_us() - t) / 1000));
+        return;
+    }
     if (large && px && format == GL_RGBA && type == GL_UNSIGNED_BYTE && !(w & 15) && !(h & 1)) {
         uint8_t *to = malloc((size_t)w * (size_t)h);
-        if (to) { half(to, px, w, h); bh_vgl_half = to; bh_vgl_half_w = w / 2; bh_vgl_half_h = h / 2; }
+        if (to) { half_rgba((uint32_t *)(void *)to, px, w, h); bh_vgl_half = to; bh_vgl_half_w = w / 2; bh_vgl_half_h = h / 2; }
     }
     bh_vgl_smaller = level == 0 && g_smaller;
     glTexImage2D(target, level, kind, w, h, border, format, type, px);
@@ -160,12 +214,19 @@ static void tex_image(GLenum target, GLint level, GLint kind, GLsizei w, GLsizei
     if (large) LOGI("gl", "a picture of %dx%d took %u ms to the graphics chip", w, h, (unsigned)((plat_us() - t) / 1000));
 }
 static void generate_mipmap(GLenum target) {
+    if (g_is_turned) { g_is_turned = false; return; }
     uint64_t t = plat_us();
     const bool large = bh_vgl_half != NULL;
     glGenerateMipmap(target);
     no_half();
     waited(WAIT_TEXTURES, t);
     if (large) LOGI("gl", "its smaller copies took %u ms", (unsigned)((plat_us() - t) / 1000));
+}
+static bool as_always(const uint32_t *px, int w, int h) {                  // for measure.c, as the game does it
+    tex_parameter(GL_TEXTURE_2D, 0x8191, 1);
+    tex_image(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    generate_mipmap(GL_TEXTURE_2D);
+    return true;
 }
 static void *map_buffer(GLenum target, GLenum access) { return glMapBuffer(target, access); }
 static GLboolean unmap_buffer(GLenum target) { return glUnmapBuffer(target); }

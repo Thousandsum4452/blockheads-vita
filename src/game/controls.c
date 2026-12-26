@@ -10,6 +10,7 @@
 #include "game.h"
 #include "map_save.h"
 #include "shop.h"
+#include "page.h"
 #include "touch_buttons.h"
 #include "world_menu.h"
 #include "scene.h"
@@ -19,6 +20,7 @@
 #include "../core/log.h"
 #include "../loader/so_loader.h"
 #include "../platform/platform.h"
+#include "../ui/backups_screen.h"
 #include "../ui/controls_screen.h"
 #include "../ui/hints.h"
 #include "../ui/ui.h"
@@ -31,9 +33,9 @@ static void *(*g_tile_at)(int, int, void *, void *);
 static int (*g_solid)(const void *);
 static const float *g_pixel_scale;
 
-#define FIELDS(F) F(EvolutionViewController, gameView) F(GameView, world) F(GameView, pinchScale) F(World, uiManager) F(World, pauseIdleTimer) F(World, dynamicWorld) F(World, macroTiles) \
+#define FIELDS(F) F(EvolutionViewController, gameView) F(GameView, world) F(GameView, pinchScale) F(World, dpadDirectControlDisabled) F(DPad, world) F(World, uiManager) F(World, pauseIdleTimer) F(World, dynamicWorld) F(World, macroTiles) \
     F(World, worldWidthMacro) F(World, tapProjectionMatrix) F(World, tapModelviewMatrix) F(World, tapViewport) \
-    F(UIManager, worldUI) F(UIManager, dpad) F(UIManager, pauseUI) F(UIManager, cameraUI) F(WorldUI, chestUI) F(GameUIView, displayed) F(WorldUI, blockheadButtons) F(WorldUI, selectedBlockheadIndex) \
+    F(UIManager, worldUI) F(UIManager, dpad) F(UIManager, pauseUI) F(UIManager, cameraUI) F(UIManager, jetPackUI) F(WorldUI, jetPackButton) F(WorldUI, chestUI) F(GameUIView, displayed) F(WorldUI, blockheadButtons) F(WorldUI, blockheadMapButtons) F(MJView, frame) F(WorldUI, selectedBlockheadIndex) \
     F(DPad, displayed) F(DPad, touchIndex) F(DPad, leftPressed) F(DPad, rightPressed) F(DPad, upPressed) F(DPad, downPressed) F(DPad, currentlyInUse) F(DPad, motionFractions) \
     F(PauseUI, achievementsButton) F(World, tutorial) F(Tutorial, state) F(Tutorial, timer) F(DynamicObject, floatPos)
 FIELDS(DECLARE_FIELD)
@@ -164,21 +166,37 @@ static Dir helped(void *world, Dir d, Square at, float dt) {
         if (solid(world, at.x + s, at.y) && !solid(world, at.x + s, at.y + 1) && !solid(world, at.x + s, at.y + 2)) { helping = true; return (Dir){ (float)s, 1 }; }
     return d;
 }
+static bool project(void *world, float x, float y, float out[2]);
+static float from_middle(void *world) {          // where he is on the screen: 0 in the middle, 1 near the edge, at most 9
+    float p[2], best = 9;
+    for (int k = -1, w = world_width(world); k <= 1; k++) if (project(world, (float)(g_head_at.x + k * w) + 0.5f, (float)g_head_at.y + 0.5f, p)) best = fminf(best, fmaxf(fabsf(p[0]) / 0.75f, fabsf(p[1]) / 0.9f));
+    return best;
+}
+static struct { void *world; char off; } g_lent;  // while he walks: what the game's own switch for the arrows really says
+static void give_back(void *world) { if (world && g_lent.world == world) AT(char, world, World_dpadDirectControlDisabled) = g_lent.off; g_lent.world = NULL; }
+static bool arrows_off(void *world) { return world && (g_lent.world == world ? g_lent.off : AT(char, world, World_dpadDirectControlDisabled)); }
 static void walk(void *world, void *ui, void *head, Dir d, bool able, float dt) {
     void *dpad = AT(void *, ui, UIManager_dpad);
     if (!dpad) { g_walking = false; return; }
     d = intended(able ? d : (Dir){ 0, 0 });
     int finger = AT(int, dpad, DPad_touchIndex);
+    const float *arrows = &AT(float, dpad, DPad_motionFractions);
+    // A finger on the arrows: the game moves the view as far as he goes, so one who was out of the picture would stay out of it.
+    if (finger != OUR_FINGER && AT(char, dpad, DPad_currentlyInUse) && (arrows[0] || arrows[1]) && from_middle(world) > 1 && !YES(world, "followingBlockhead")) SEND(world, "setFollowingBlockhead:", 1);
     if (!d.x && !d.y) {
         if (g_walking && finger == OUR_FINGER) arrows_set(dpad, false, 0, 0);
         g_walking = false;
+        give_back(world);
         return;
     }
     if (finger != OUR_FINGER && AT(char, dpad, DPad_currentlyInUse)) return;                  // a real finger has them
     if (!g_walking) {
         g_touch_used = false;
-        if (!YES(world, "dpadControl")) { LOGI("controls", "the game's D-pad control is switched on"); SEND(world, "setDpadControl:", 1); }
-        if (YES(world, "dpadDirectControlDisabled")) SEND(world, "setDpadDirectControlDisabled:", 0);
+        if (!YES(world, "dpadControl")) { LOGI("controls", "the game's ride control is the arrows now: this port has no tilting"); SEND(world, "setDpadControl:", 1); }
+        // Walking goes by way of the arrows, also when he switched them off (Options, Control options, "Blockhead D-pad"). So that switch is only lent, and
+        // never saved: until 0.10.3 it was put back on for good here, and the arrows were on the screen again as soon as he had walked with a stick.
+        if (g_lent.world != world) { g_lent.world = world; g_lent.off = AT(char, world, World_dpadDirectControlDisabled); }
+        AT(char, world, World_dpadDirectControlDisabled) = 0;
         if (YES(head, "hasActions")) SEND(head, "stopAllActions");        // what was asked for before is given up: the player takes over
         // The view follows. Without this the game only moves the view as far as he moves, and he ends up at its edge.
         if (!YES(world, "followingBlockhead")) SEND(world, "setFollowingBlockhead:", 1);
@@ -193,15 +211,16 @@ static struct { bool on; Square at; enum { MARK_WALK, MARK_WORK, MARK_NO } what;
 static bool g_items_right = true;                // the side the inventory is on
 static float g_settle;                           // seconds the view gets to come back to him, before the marker is brought to where the view is
 
-static bool project(void *world, float x, float y, float out[2]) {        // world to screen, -1..1; as the game drew it last
+static bool project_deep(void *world, float x, float y, float z, float out[2]) {                // world to screen, -1..1; as the game drew it last. z: 0 the front of the blocks, -1 their back
     const float *mv = &AT(float, world, World_tapModelviewMatrix), *pr = &AT(float, world, World_tapProjectionMatrix);
     float e[4], c[4];
-    for (int i = 0; i < 4; i++) e[i] = mv[i] * x + mv[4 + i] * y + mv[12 + i];
+    for (int i = 0; i < 4; i++) e[i] = mv[i] * x + mv[4 + i] * y + mv[8 + i] * z + mv[12 + i];
     for (int i = 0; i < 4; i++) c[i] = pr[i] * e[0] + pr[4 + i] * e[1] + pr[8 + i] * e[2] + pr[12 + i] * e[3];
     if (!(c[3] > 0.0001f)) return false;
     out[0] = c[0] / c[3]; out[1] = c[1] / c[3];
     return true;
 }
+static bool project(void *world, float x, float y, float out[2]) { return project_deep(world, x, y, 0, out); }
 // Where the marked square is on the screen. The world is a ring: the turn nearest to the middle counts.
 static bool place(void *world) {
     float best = 1e9f, x = 0, p[2];
@@ -256,6 +275,31 @@ static void mark_home(void *world) {             // beside the Blockhead, where 
     g_mark.at = clean(world, (Square){ g_head_at.x + 1, g_head_at.y });
     if (camera_away() && !place(world)) g_mark.at = clean(world, camera_middle(world));          // the player looks somewhere else: there
 }
+// Paint also goes on the sides of a block, where one can see them: with a finger on that side. For the marker that is the empty square beside
+// the block: the floor under it first, then the walls beside it and what is above, whichever still takes this paint. tap: where that finger goes.
+static int side_to_paint(void *world, void *head, float tap[2]) {
+    enum { PAINT = 103, STRIPPER = 104 };
+    void *held = SEND(head, "currentItem");
+    const int type = held ? INT(held, "itemType") : 0, w = world_width(world), *view = &AT(int, world, World_tapViewport);
+    if ((type != PAINT && type != STRIPPER) || w <= 0 || solid(world, g_mark.at.x, g_mark.at.y)) return 0;
+    static const struct { int dx, dy, face; float x, y; } sides[4] = { { 0, -1, 3, 0.5f, 0 }, { -1, 0, 2, 0, 0.5f }, { 1, 0, 1, 1, 0.5f }, { 0, 1, 4, 0.5f, 1 } };             // the game's numbers for the faces
+    float best = 1e9f, left = 0, p[2], q[2];
+    for (int k = -1; k <= 1; k++) if (project(world, (float)(g_mark.at.x + k * w) + 0.5f, (float)g_mark.at.y + 0.5f, p) && fabsf(p[0]) < best) { best = fabsf(p[0]); left = (float)(g_mark.at.x + k * w); }
+    for (int i = 0; i < 4; i++) {
+        const Square of = clean(world, (Square){ g_mark.at.x + sides[i].dx, g_mark.at.y + sides[i].dy });
+        const float x = left + sides[i].x, y = (float)g_mark.at.y + sides[i].y;
+        char full = 0;
+        if (!solid(world, of.x, of.y) || !project(world, x, y, p) || !project_deep(world, x, y, -0.5f, q)) continue;
+        if ((q[0] - p[0]) * (float)-sides[i].dx * 480 + (q[1] - p[1]) * (float)-sides[i].dy * 272 < 2) continue;                // it looks the other way
+        void *tile = g_tile_at(of.x, of.y, AT(void *, world, World_macroTiles), world);
+        const int kind = tile ? (int)(intptr_t)SEND(head, "currentInteractionTypeForTile:atPos:pickupRejectedDueToInventoryFull:includeActions:faceIndex:allowProtectedActions:", tile, of, &full, 1, sides[i].face, 1) : 0;
+        if (!kind) continue;
+        tap[0] = ((float)view[0] + (q[0] + 1) / 2 * (float)view[2]) / *g_pixel_scale;
+        tap[1] = ((float)view[1] + (q[1] + 1) / 2 * (float)view[3]) / *g_pixel_scale;
+        return kind;
+    }
+    return 0;
+}
 // What a tap there would do: work for the held item, or only a walk to that place.
 static void look_at_square(void *world, void *head) {
     if (g_mark.check-- > 0) return;
@@ -265,15 +309,19 @@ static void look_at_square(void *world, void *head) {
     if (!head) { g_mark.what = MARK_WORK; g_mark.kind = 0; return; }
     int kind = tile ? (int)(intptr_t)SEND(head, "currentInteractionTypeForTile:atPos:pickupRejectedDueToInventoryFull:includeActions:faceIndex:allowProtectedActions:",
                                                   tile, g_mark.at, &full, 1, -1, 1) : 0;
+    float side[2];
+    if (!kind && !full) kind = side_to_paint(world, head, side);
     static int said = -1;
     if (kind != said) { said = kind; LOGD("controls", "square %d,%d: interaction %d%s", g_mark.at.x, g_mark.at.y, kind, full ? ", inventory full" : ""); }
     g_mark.kind = kind;
     g_mark.what = full ? MARK_NO : kind ? MARK_WORK : MARK_WALK;
 }
-static void use_square(void *world, void *ui) {
+static void use_square(void *world, void *ui, void *head) {
     void *dpad = AT(void *, ui, UIManager_dpad);
-    uint32_t x = bits(g_mark.tx), y = bits(g_mark.ty);
     if (!g_mark.visible) return;
+    float side[2] = { g_mark.tx, g_mark.ty };
+    if (head) side_to_paint(world, head, side);
+    uint32_t x = bits(side[0]), y = bits(side[1]);
     if (YES(ui, "touchIsInUI:", x, y) && !(dpad && YES(dpad, "touchIsInUI:", x, y))) { LOGD("controls", "square under a button: not used"); return; }
     LOGD("controls", "use square %d,%d", g_mark.at.x, g_mark.at.y);
     g_settle = 2.5f;                             // a window that opens now moves the view
@@ -346,9 +394,19 @@ void controls_head_page(const Scene *s) {        // as a tap on his picture: his
     void *b = item_at(AT(void *, s->wui, WorldUI_blockheadButtons), AT(int, s->wui, WorldUI_selectedBlockheadIndex));
     if (b) SEND(s->wui, "blockheadButton:", b);
 }
+static bool has_slots(const Scene *s) { return YES(s->wui, "uiShouldBeDisplayedForCurrentBlockhead"); }                  // not while he comes back from the dead or is on a trade mission: then he can be told nothing either
+// The jet pack he wears has a button of its own beside the hand, for its fuel and for flying freely. "Use" does that when what he holds has no use.
+static bool jet_pack(const Scene *s, bool only_look) {
+    if (!spot_of(AT(void *, s->wui, WorldUI_jetPackButton))) return false;
+    void *window = AT(void *, s->ui, UIManager_jetPackUI);
+    if (only_look) return true;
+    if (window && AT(char, window, GameUIView_displayed)) focus_hide(s); else SEND(s->ui, "showJetPackUIForActiveBlockhead");
+    return true;
+}
 static bool act(Action a, Scene *s) {            // in a world, nothing in the way
+    if (s->head && (a == ACT_ITEM_PREV || a == ACT_ITEM_NEXT || a == ACT_ITEM_OPEN || a == ACT_ITEM_USE) && !has_slots(s)) return true;
     switch (a) {
-    case ACT_USE: if (g_mark.on) use_square(s->world, s->ui); else mark_home(s->world); break;
+    case ACT_USE: if (g_mark.on) use_square(s->world, s->ui, s->head); else mark_home(s->world); break;
     case ACT_CANCEL: if (focus_close_window(s, false)) { g_was_away = true; break; } if (YES(s->head, "hasActions")) SEND(s->head, "stopAllActions"); else if (camera_away()) camera_home(s); else g_mark.on = false; break;
     case ACT_ITEM_PREV: case ACT_ITEM_NEXT:
         if (both_item_buttons(s)) { bag_empty_hand(s); chosen(s); }
@@ -357,7 +415,7 @@ static bool act(Action a, Scene *s) {            // in a world, nothing in the w
     case ACT_ITEM_OPEN: if (creative_world()) creative_show(s, false); else bag_open(s); break;
     case ACT_ITEM_USE:
         if (!YES(s->ui, "useButtonVisibleAndEnabled")) SEND(s->ui, "toolWasTapped:", 0);                     // after a photo, for example, it is gone until the item is tapped again
-        if (YES(s->ui, "useButtonVisibleAndEnabled")) SEND(s->ui, "useButtonTapped");
+        if (YES(s->ui, "useButtonVisibleAndEnabled")) SEND(s->ui, "useButtonTapped"); else jet_pack(s, false);
         break;
     case ACT_PAUSE: SEND(s->world, "pauseButtonTapped"); break;
     case ACT_ZOOM: zoom_next(s->view); break;
@@ -413,36 +471,81 @@ static const char *use_words(void *ui) {        // what the game calls it: "EAT"
 }
 static void world_hints(const Scene *s) {
     enum { KINDS = 25 };                         // the game's numbers for what can be done with a square
-    static const char *const kinds[KINDS] = { [1] = "Dig", [2] = "Place", [3] = "Place", [5] = "Open", [6] = "Plant", [24] = "Dig the wall" };
+    static const char *const kinds[KINDS] = { [1] = "Dig", [2] = "Place", [3] = "Place", [5] = "Open", [6] = "Plant", [15] = "Paint", [23] = "Pick", [24] = "Dig the wall" };
     static const char *const words[ACT_COUNT] = { [ACT_ITEM_OPEN] = "Inventory", [ACT_NEXT_HEAD] = "Next Blockhead", [ACT_HEAD_PAGE] = "Sleep and needs" };
     bool busy = YES(s->head, "hasActions");
     if (!s->head) { for (int i = 0; i < PAD_BUTTONS; i++) if (g_layout.button[i] == ACT_USE) hint(i, "Use the portal"); return; }
+    const bool slots = has_slots(s), riding = SEND(s->head, "rideObject") != NULL, fishing = SEND(s->head, "fishingRod") && g_mark.on;
     for (int i = 0; i < PAD_BUTTONS; i++) {
         Action a = g_layout.button[i];
-        const char *t = a == ACT_ITEM_OPEN && creative_world() ? (hold_of(s, a) ? "All items (hold: his page)" : "All items") : a == ACT_ITEM_OPEN && hold_of(s, a) ? "Inventory (hold: his page)" : words[a];
-        if (a == ACT_USE) t = !g_mark.on ? "Marker" : g_mark.what == MARK_NO ? "Inventory full" : g_mark.what == MARK_WALK ? "Walk there" : g_mark.kind < KINDS && kinds[g_mark.kind] ? kinds[g_mark.kind] : "Use";
+        const char *t = a == ACT_ITEM_OPEN && !slots ? hold_of(s, a) ? "Hold: his page" : NULL : a == ACT_ITEM_OPEN && creative_world() ? (hold_of(s, a) ? "All items (hold: his page)" : "All items") : a == ACT_ITEM_OPEN && hold_of(s, a) ? "Inventory (hold: his page)" : words[a];
+        if (a == ACT_USE) t = !slots ? NULL : fishing ? "Stop fishing" : !g_mark.on ? "Marker" : g_mark.what == MARK_NO ? "Inventory full" : g_mark.what == MARK_WALK ? riding ? "Get off" : "Walk there" : g_mark.kind < KINDS && kinds[g_mark.kind] ? kinds[g_mark.kind] : "Use";
         else if (a == ACT_CANCEL) t = focus_close_window(s, true) ? "Close" : busy ? "Stop" : camera_away() ? "Back to him" : g_mark.on ? "Marker off" : NULL;
-        else if (a == ACT_ITEM_USE) t = YES(s->ui, "useButtonVisibleAndEnabled") ? use_words(s->ui) : NULL;
+        else if (a == ACT_ITEM_USE) t = !slots ? NULL : YES(s->ui, "useButtonVisibleAndEnabled") ? use_words(s->ui) : jet_pack(s, true) ? "Jet pack" : NULL;
         if (t) hint(i, t);
     }
     int prev = -1, next = -1;
     for (int i = 0; i < PAD_BUTTONS; i++) if (g_layout.button[i] == ACT_ITEM_PREV) prev = i; else if (g_layout.button[i] == ACT_ITEM_NEXT) next = i;
-    if (prev >= 0 && next >= 0) { hint(prev, NULL); hint(next, hold_of(s, ACT_ITEM_NEXT) ? "Items (hold: others)" : "Items"); }
+    if (prev >= 0 && next >= 0) { const bool others = hold_of(s, ACT_ITEM_NEXT); if (slots || others) { hint(prev, NULL); hint(next, !slots ? "Hold: others" : others ? "Items (hold: others)" : "Items"); } }
 }
 
 void controls_touched(void) { g_touch_used = true; g_mark.on = false; }
 
 
+// On the map: a portal or a Blockhead near the middle can be pressed, as with a finger; anywhere else the view goes down to that place.
+static bool g_map, g_stay;                       // it is what the player looks at; on the way down to a place on it, where the view stays, as after looking around
+typedef struct { enum { DOWN_HERE, A_PORTAL, A_HEAD } what; float x, y, w, h; } OnMap;                                             // screen pixels
+static void *number(int i) {
+    static void *cls;
+    if (!cls) cls = ((void *(*)(const char *))so_symbol_any("objc_getClass"))("NSNumber");
+    return SEND(cls, "numberWithInt:", i);
+}
+static OnMap on_map(const Scene *s) {
+    OnMap best = { DOWN_HERE, 0, 0, 0, 0 };
+    float least = 60;
+    int n;
+    const Spot *all = spots(&n);
+    for (int i = 0; i < n; i++) {
+        const float far = hypotf(all[i].cx - 480, all[i].cy - 272);
+        if (far < least && !strcmp(all[i].action, "portalButton:")) { least = far; best = (OnMap){ A_PORTAL, all[i].x, all[i].y, all[i].w, all[i].h }; }
+    }
+    void *heads = AT(void *, s->wui, WorldUI_blockheadMapButtons);         // over their names; they are not drawn themselves. Points from the middle of the screen, y up
+    for (int i = 0, c = controls_heads(s); heads && i < c; i++) {
+        void *b = i == AT(int, s->wui, WorldUI_selectedBlockheadIndex) ? NULL : SEND(heads, "objectForKey:", number(i));
+        if (!b) continue;
+        const Rect f = AT(Rect, b, MJView_frame);
+        const float k = *g_pixel_scale, x = 480 + (f.x + f.w / 2) * k, y = 272 - (f.y + f.h / 2) * k, far = hypotf(x - 480, y - 272);
+        if (far < least) { least = far; best = (OnMap){ A_HEAD, x - f.w / 2 * k, y - f.h / 2 * k, f.w * k, f.h * k }; }
+    }
+    return best;
+}
+static void map_press(Scene *s) {
+    const OnMap at = on_map(s);
+    if (at.what != DOWN_HERE) { SEND(s->world, "tap:", bits((at.x + at.w / 2) / *g_pixel_scale), bits((544 - at.y - at.h / 2) / *g_pixel_scale)); game_sound("littlePop.wav", 1); return; }
+    zoom_next(s->view);
+    g_stay = true;
+}
+static OnMap g_map_at;
+static void map_draw(void) {
+    if (!g_map || g_touch_used) return;
+    static const float middle[4][2] = { { -14.0f / 480, -14.0f / 272 }, { 14.0f / 480, -14.0f / 272 }, { 14.0f / 480, 14.0f / 272 }, { -14.0f / 480, 14.0f / 272 } };
+    const OnMap at = g_map_at;
+    if (at.what != DOWN_HERE) overlay_glow(at.x + 2, at.y + 2, at.w - 4, at.h - 4, 0xffffe070u, 0.65f + 0.35f * pulse()); else overlay_marker(middle, 0);
+}
 static void map_tick(Scene *s) {                 // both sticks and the D-pad move it, each as it moves in the world
     const uint32_t h = s->pad.held;
     const Dir look = direction(&s->pad, MOVE_CAMERA);
     Dir d = { s->pad.lx + (float)(h >> PAD_RIGHT & 1) - (float)(h >> PAD_LEFT & 1) + look.x, s->pad.ly + (float)(h >> PAD_UP & 1) - (float)(h >> PAD_DOWN & 1) + look.y };
     camera_tick(s, (Dir){ fmaxf(-1, fminf(1, d.x)), fmaxf(-1, fminf(1, d.y)) }, false);
     hint(UI_LSTICK, "Move the map");
+    const OnMap at = g_map_at = on_map(s);
+    g_map = true;
     for (int i = 0; i < PAD_BUTTONS; i++) {
         Action a = g_layout.button[i];
+        if (a == ACT_USE) hint(i, at.what == DOWN_HERE ? "Go down here" : at.what == A_PORTAL ? "This portal" : "This Blockhead");
         if (a == ACT_CANCEL || a == ACT_ZOOM) hint(i, a == ACT_ZOOM ? "Zoom in" : "Back");
         if (!PRESSED(s, i)) continue;
+        if (a == ACT_USE) { map_press(s); return; }
         if (a == ACT_CANCEL || a == ACT_ZOOM) zoom_next(s->view);
         else if (a == ACT_PAUSE) SEND(s->world, "pauseButtonTapped");
     }
@@ -454,14 +557,12 @@ static void marker_lost(void *world, float dt) {
     // comes to him, or, when the view was dragged away from him, to the nearest square that can be seen.
     static float was[2], rest;
     const float *mv = &AT(float, world, World_tapModelviewMatrix);
-    float p[2], best = 9;
     bool moves = fabsf(mv[12] - was[0]) + fabsf(mv[13] - was[1]) > 0.002f;
     was[0] = mv[12]; was[1] = mv[13];
     rest = moves ? 0 : rest + dt;
     if (rest < 0.25f) return;
     rest = 0;
-    for (int k = -1, w = world_width(world); k <= 1; k++) if (project(world, (float)(g_head_at.x + k * w) + 0.5f, (float)g_head_at.y + 0.5f, p)) best = fminf(best, fmaxf(fabsf(p[0]) / 0.75f, fabsf(p[1]) / 0.9f));
-    if (best < 1) mark_home(world); else mark_into_view(world, 0.88f, 0.95f);
+    if (from_middle(world) < 1) mark_home(world); else mark_into_view(world, 0.88f, 0.95f);
 }
 static void tutorial_walk(void *world) {
     void *t = AT(void *, world, World_tutorial);
@@ -475,10 +576,11 @@ static void world_tick(Scene *s) {               // the player is in a world and
     if (YES(s->world, "mapVisible")) {
         walk(s->world, s->ui, s->head, (Dir){ 0, 0 }, false, s->dt);
         g_mark.on = g_mark.visible = false;
-        g_was_away = g_was_map = true;
         map_tick(s);
+        g_was_away = true; g_was_map = !g_stay;
         return;
     }
+    g_stay = false;
     if (g_was_away) { g_was_away = false; g_settle = 2.5f; if (g_was_map) camera_home(s); else camera_after_window(s); g_was_map = false; }              // a window or the map has moved the view
     if (g_settle > 0) g_settle -= s->dt;
     g_items_right = YES(s->ui, "inventoryIsOnRightOfScreen");
@@ -520,11 +622,12 @@ static void world_tick(Scene *s) {               // the player is in a world and
     if (hold_tick(s)) return;
     for (int i = 0; i < PAD_BUTTONS; i++) if (PRESSED(s, i) && press_button(i, s)) return;                                    // one thing a tick
     if (g_steps_made && g_mark.on && !g_walking)                 // held while the marker moves: every square on the way
-        for (int i = 0; i < PAD_BUTTONS; i++) if (g_layout.button[i] == ACT_USE && (s->pad.held >> i & 1)) { use_square(s->world, s->ui); break; }
+        for (int i = 0; i < PAD_BUTTONS; i++) if (g_layout.button[i] == ACT_USE && (s->pad.held >> i & 1)) { use_square(s->world, s->ui, s->head); break; }
 }
 
 void bench_controls(const Scene *s) __attribute__((weak));                 // the bench looks on
 
+static int g_covered;                            // ticks until the view is put right again
 void controls_tick(void *controller) {
     static uint64_t last;
     if (!spots_true()) return;                   // what is pressed waits for the next picture
@@ -532,14 +635,16 @@ void controls_tick(void *controller) {
     Scene s = { .pad = g_pad, .down = __atomic_exchange_n(&g_down, 0, __ATOMIC_ACQ_REL), .dt = last ? fminf((float)(now - last) / 1e6f, 0.1f) : 0 };
     last = now;
     g_tick++;
+    g_map = false;
     focus_watch();
     hints_begin();
     if (!g_ok || !controller) return;
     if (s.down || fabsf(s.pad.lx) + fabsf(s.pad.ly) + fabsf(s.pad.rx) + fabsf(s.pad.ry) > 0.3f) g_touch_used = false;
-    if (controls_screen_open()) { touch_buttons_tick(NULL, false); controls_screen_buttons(s.down, s.pad.held, s.dt); g_mark.visible = false; return; }
-
     s.view = AT(void *, controller, EvolutionViewController_gameView);
     s.world = s.view ? AT(void *, s.view, GameView_world) : NULL;
+    backups_tick(!s.world);
+    if (controls_screen_open()) { touch_buttons_tick(NULL, false); controls_screen_buttons(s.down, s.pad.held, s.dt); g_mark.visible = false; return; }
+
     s.ui = s.world && YES(s.world, "loadComplete") && !YES(s.world, "isSimulating") ? AT(void *, s.world, World_uiManager) : NULL;
     s.wui = s.ui ? AT(void *, s.ui, UIManager_worldUI) : NULL;
     s.head = s.wui ? SEND(SEND(s.world, "dynamicWorld"), "activeBlockhead") : NULL;
@@ -555,7 +660,7 @@ void controls_tick(void *controller) {
     creative_tick(&s);
     world_menu_tick(&s);
     touch_buttons_tick(&s, s.wui && s.head && g_touch_used && !bag_on() && !ui_visible() && !YES(s.ui, "gameBlockingUIDisplayed"));
-    if (!s.ui) { g_new_world = true; camera_forget(); g_zoom_to = 0; g_walking = false; g_mark.on = g_mark.visible = false; }
+    if (!s.ui) { give_back(s.world); g_new_world = true; camera_forget(); g_zoom_to = 0; g_walking = false; g_mark.on = g_mark.visible = false; }
     // With the camera in his hand the view can be moved and zoomed before the photo is taken: by the sticks, and with the button for zoom.
     if (s.wui && !ui_visible() && AT(void *, s.ui, UIManager_cameraUI)) {
         PadState sticks = s.pad;
@@ -570,27 +675,43 @@ void controls_tick(void *controller) {
         for (int i = 0; i < PAD_BUTTONS; i++) if (g_layout.button[i] == ACT_ZOOM) hint(i, "Zoom");
     }
     if (!s.wui || ui_visible() || YES(s.ui, "gameBlockingUIDisplayed")) {                     // menus and pop-ups
-        if (bag_on()) bag_close(s.head ? &s : NULL);
-        creative_hide();
+        creative_hide(&s);
+        if (bag_on()) bag_close(s.wui ? &s : NULL);
         if (s.ui) walk(s.world, s.ui, s.head, (Dir){ 0, 0 }, false, s.dt);
         g_mark.visible = false;
         focus_tick(&s);
+        g_covered = 12;
         return;
     }
+    if (g_covered > 0 && !--g_covered) focus_window_again(&s);             // a menu lay over an open window; the game takes a moment to go on
+    page_tick(&s);
     quick_gold(&s);
+    void *chest = AT(void *, s.wui, WorldUI_chestUI);
+    const bool in_chest = chest && AT(char, chest, GameUIView_displayed);
+    // He was sent to a chest or a bench, and what he has opened there meanwhile lies under what is open here: that is what he was sent for.
+    if (in_chest) creative_hide(&s);
+    else if ((creative_open() || bag_on()) && focus_window(&s) == WINDOW_FULL) { creative_hide(&s); bag_close(&s); }
+    // A tap on the hand opens all slots, and in a creative world the chest with everything beside them, as the button for it does.
+    static bool had_hand;
+    const bool hand = bag_hand_open(&s), free_hand = hand && s.head && !in_chest && !creative_open() && !bag_on() && focus_window(&s) != WINDOW_FULL;
+    if (free_hand && !had_hand && g_touch_used && creative_world()) creative_show(&s, true);
+    had_hand = hand;
     if (creative_open()) {
-        if (!s.head) creative_hide();
+        if (!s.head || !has_slots(&s)) creative_hide(&s);
         if (creative_open()) creative_touch_tick(&s);
         if (creative_open()) creative_buttons(&s);
-        if (creative_open()) creative_hints(); else if (bag_on()) bag_close(s.head ? &s : NULL);
+        if (creative_open()) creative_hints(); else if (bag_on()) bag_close(&s);
         walk(s.world, s.ui, s.head, (Dir){ 0, 0 }, false, s.dt);
         g_mark.visible = false;
         g_was_away = true;
         return;                                  // what closed it was not for the world
     }
-    void *chest = AT(void *, s.wui, WorldUI_chestUI);
-    if (!bag_on() && s.head && chest && AT(char, chest, GameUIView_displayed) && !g_touch_used) bag_open(&s);
-    if (bag_on() && (g_touch_used || !s.head)) bag_close(s.head ? &s : NULL);
+    if (!bag_on() && s.head && in_chest && !g_touch_used) bag_open(&s);
+    if (free_hand && !g_touch_used) {            // opened by a finger, and now a button: it is for the inventory, not for him. The first one only shows the picker, or closes it
+        bag_open(&s);
+        if (bag_on()) s.down &= ~(1u << PAD_CROSS | 1u << PAD_SQUARE | 1u << PAD_TRIANGLE | 1u << PAD_SELECT);
+    }
+    if (bag_on() && g_touch_used && s.head && (hand || in_chest)) bag_leave(); else if (bag_on() && (g_touch_used || !s.head)) bag_close(&s);
     if (bag_on() && bag_tick(&s)) {              // he goes on with what he is doing meanwhile
         walk(s.world, s.ui, s.head, (Dir){ 0, 0 }, false, s.dt);
         g_mark.visible = false;
@@ -624,11 +745,12 @@ void controls_draw(void) {
     spots_picture_done();
     if (!g_ok || controls_screen_open() || ui_visible()) return;
     if (g_mark.on && g_mark.visible) overlay_marker(g_mark.corner, (int)g_mark.what);
+    map_draw();
     bag_draw();
 }
 void controls_draw_over(void) {
     if (!g_ok || controls_screen_open()) return;
-    if (g_touch_used) { touch_buttons_draw(); return; }
+    if (g_touch_used) return;
     const bool there = focus_draw();
     hints_draw(there && g_layout.hints == HINTS_ON);
 }
@@ -646,7 +768,7 @@ static void *pause_init(void *self, void *cmd, void *world, void *window, void *
 static void controls_button(void *self, void *cmd, void *button) { (void)self; (void)cmd; (void)button; controls_screen_show(); }
 static void (*g_arrows_render)(void *, void *, uint32_t);
 static void arrows_render(void *self, void *cmd, uint32_t scale) {        // -[DPad render:]
-    if (g_layout.arrows == ARROWS_HIDDEN || (g_layout.arrows == ARROWS_AUTO && !g_touch_used)) { AT(char, self, DPad_displayed) = 0; return; }
+    if (g_layout.arrows == ARROWS_HIDDEN || (g_layout.arrows == ARROWS_AUTO && !g_touch_used) || arrows_off(AT(void *, self, DPad_world))) { AT(char, self, DPad_displayed) = 0; return; }
     g_arrows_render(self, cmd, scale);
 }
 
@@ -666,6 +788,6 @@ void controls_setup(uintptr_t app) {
     so_hook_arm(app + know[2].at, (void *)controls_button);
     g_ok = g_pause_init && g_arrows_render && spots_setup(app);
     if (!camera_setup(app)) LOGW("camera", "no camera on the sticks");
-    if (g_ok) { bag_setup(app); focus_setup(); shop_setup(app); touch_buttons_setup(app); creative_setup(app); world_menu_setup(app); away_setup(); }
+    if (g_ok) { bag_setup(app); focus_setup(); shop_setup(app); touch_buttons_setup(app); creative_setup(app); world_menu_setup(app); page_setup(app); away_setup(); }
     LOGI("controls", "sticks and buttons are %s", g_ok ? "ready" : "off");
 }

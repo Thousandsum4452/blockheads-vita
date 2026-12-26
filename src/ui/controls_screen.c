@@ -12,7 +12,7 @@
 
 // Two pages. BUTTONS: the sticks, their speed and what holding does on the left, the eight buttons on the right. OPTIONS: everything else, with a
 // few words about the selected one. Four buttons at the bottom.
-enum { ROW_DIR = 0, ROW_SPEED = DIR_COUNT, ROW_BACK, ROW_PAGE, ROW_HEADS, ROW_BUTTON, ROW_HINTS = ROW_BUTTON + PAD_BUTTONS, ROW_DRAW, ROW_TOUCHES, ROW_ARROWS, ROW_SOUND, ROW_PICTURE, ROW_REST, ROW_CREATIVE, ROW_RESET, ROW_INFO, ROW_OTHER, ROW_DONE, ROWS };
+enum { ROW_DIR = 0, ROW_SPEED = DIR_COUNT, ROW_BACK, ROW_PAGE, ROW_HEADS, ROW_BUTTON, ROW_HINTS = ROW_BUTTON + PAD_BUTTONS, ROW_SEE, ROW_DRAW, ROW_TOUCHES, ROW_ARROWS, ROW_SOUND, ROW_PICTURE, ROW_REST, ROW_CREATIVE, ROW_RESET, ROW_INFO, ROW_OTHER, ROW_DONE, ROWS };
 typedef struct { float x, y, w, h; } Box;
 #define ROW_H 46.0f
 #define ROW_STEP 51.0f
@@ -29,7 +29,7 @@ static bool here_now(int row) { return row >= ROW_RESET || (row >= ROW_HINTS) ==
 static Box box(int row) {
     if (row >= ROW_RESET) return (Box){ 24 + (float)(row - ROW_RESET) * 231, 484, 219, 48 };
     if (row >= ROW_BUTTON && row < ROW_HINTS) return (Box){ 488, TOP + (float)(row - ROW_BUTTON) * ROW_STEP, 448, ROW_H };
-    if (g_options) return (Box){ 24, TOP + (float)(row - ROW_HINTS) * 46.0f, 448, 42 };
+    if (g_options) return (Box){ 24, TOP + (float)(row - ROW_HINTS) * 42.0f, 448, 38 };
     return (Box){ 24, TOP + (float)row * ROW_STEP, 448, ROW_H };
 }
 static void show(int row, const char **name, const char **value) {
@@ -46,8 +46,9 @@ static void show(int row, const char **name, const char **value) {
         snprintf(t, sizeof t, "Hold %s", b < PAD_BUTTONS ? layout_button_name(b) : "inventory");
         *name = t; *value = layout_page_text(g_layout.page); }
     else if (row == ROW_HEADS) { *name = "Other character"; *value = layout_heads_text(g_layout.heads); }
-    else if (row == ROW_ARROWS) { *name = "Arrows on screen"; *value = layout_arrows_text(g_layout.arrows); }
+    else if (row == ROW_ARROWS) { *name = "Screen arrows"; *value = layout_arrows_text(g_layout.arrows); }
     else if (row == ROW_HINTS) { *name = "Button hints"; *value = layout_hints_text(g_layout.hints); }
+    else if (row == ROW_SEE) { *name = "Transparency"; *value = layout_see_text(g_layout.see); }
     else if (row == ROW_DRAW) { *name = "Baskets, L / R"; *value = layout_draw_text(g_layout.draw); }
     else if (row == ROW_TOUCHES) { *name = "Touch buttons"; *value = layout_touches_text(g_layout.touches); }
     else if (row == ROW_SOUND) { *name = "Sound"; *value = layout_loud_text(g_layout.loud); }
@@ -59,9 +60,10 @@ static void show(int row, const char **name, const char **value) {
 static const char *about(int row) {
     switch (row) {
     case ROW_HINTS: return "The line at the bottom of the screen that says what each button does right now. Turn it off when you know them all.";
+    case ROW_SEE: return "How well you can see the world through the button hints. Normal: through all of it. A lot: even more. Background only: the signs and words stay white. Off: not at all.";
     case ROW_DRAW: return "What L and R take out of a basket. The gold slot, right beside the basket, is for what you use most: they only stop there. Or they go through every slot.";
     case ROW_TOUCHES: return "Extra buttons in the game's menus, for playing with touch only: SAVE & QUIT in the pause menu, STORE ALL at a chest, THROW AWAY after you tap the hand. Off: the menus are as they were.";
-    case ROW_ARROWS: return "The big arrows for walking by touch. \"When touching\" shows them only after you touch the screen.";
+    case ROW_ARROWS: return "The big arrows for walking by touch. \"When touching\" shows them only after you touch the screen. If \"Blockhead D-pad\" is off in the game's own options, they never come.";
     case ROW_SOUND: return "How loud the game is. Louder is the loudest, but may sound a little rough.";
     case ROW_PICTURE: return "Auto makes the picture a little less sharp when a world is too heavy, and sharp again when it is not.";
     case ROW_REST: return "The game goes to the pause menu by itself when you do nothing for this long. In the chest with all items it never does.";
@@ -96,6 +98,7 @@ static void change(int row, int step) {
     else if (row == ROW_HEADS) turn(&g_layout.heads, step, HEADS_COUNT);
     else if (row == ROW_ARROWS) turn(&g_layout.arrows, step, ARROWS_COUNT);
     else if (row == ROW_HINTS) turn(&g_layout.hints, step, HINTS_COUNT);
+    else if (row == ROW_SEE) turn(&g_layout.see, step, SEE_COUNT);
     else if (row == ROW_DRAW) turn(&g_layout.draw, step, DRAW_COUNT);
     else if (row == ROW_TOUCHES) turn(&g_layout.touches, step, TOUCHES_COUNT);
     else if (row == ROW_SOUND) { turn(&g_layout.loud, step, LOUD_COUNT); audio_loudness(g_layout.loud); }
@@ -125,7 +128,7 @@ static int beside(int row, int dx, int dy) {     // the row the cursor goes to
 }
 
 // ---- the info: what the buttons do, in words -------------------------------------------------------------------------------
-#define PAGES 6
+#define PAGES 7
 typedef struct { int sign[4]; const char *text; int lines; } Line;         // signs: 1 + PAD_... or UI_...; 0 ends them
 #define S(b) (1 + (b))
 static int sign_of(Action a) { for (int i = 0; i < PAD_BUTTONS; i++) if (g_layout.button[i] == a) return S(i); return 0; }
@@ -162,15 +165,15 @@ static int page_lines(int page, const char **title, Line *l) {
         SAY("Another way: open the inventory, press L, choose one with X. X again: his page.", 1, 0);
         SAY("PLAYING WITH TOUCH ONLY", 1, 0);
         SAY("Tap a square to walk there, dig it or place something. Tap his picture on the left for his page.", 2, 0);
-        SAY("Two fingers together or apart: zoom, all the way out to the map.", 1, 0);
-        if (g_layout.touches == TOUCHES_ON) SAY("Throw something away: tap the hand, THROW AWAY, then the item. An open chest has STORE ALL. SAVE & QUIT is in the pause menu.", 2, 0);
+        SAY("Two fingers: zoom, out to the map. Drag an item onto another one: they change places.", 1, 0);
+        if (g_layout.touches == TOUCHES_ON) SAY("Throw away: tap the hand, THROW AWAY, then each item, then DONE. An open chest has STORE ALL. SAVE & QUIT is in the pause menu.", 2, 0);
         break;
     case 2:
         *title = "INVENTORY AND CHESTS";
         SAY("Go from slot to slot. Slots, clothes and baskets are all open.", 1, S(UI_DPAD), S(UI_LSTICK));
         SAY("Take the stack, then X again where it should go. What you put into one of your slots is what he holds; X twice on a slot: he holds that.", 2, S(PAD_CROSS));
         SAY("Take half of it. While you carry something: put down one.", 1, S(PAD_SQUARE));
-        SAY("Quick move: into the chest or to you, into a basket or out of it, clothes on or off.", 2, S(PAD_TRIANGLE));
+        SAY("To where it belongs: chest, clothes, or between gold and blue slots.", 2, S(PAD_TRIANGLE));
         SAY("Jump between your things and the chest. Without a chest: to your Blockheads, to choose one or to let him sleep.", 2, S(PAD_L), S(PAD_R));
         SAY("With a chest: put in all that is in your baskets. Without: throw out what the picker is on, or what you carry.", 2, S(PAD_SELECT));
         SAY("Put back what you carry. Nothing carried: close.", 1, S(PAD_CIRCLE));
@@ -197,8 +200,19 @@ static int page_lines(int page, const char **title, Line *l) {
         SAY("The next kind: blocks, workbenches, tools, food and so on.", 1, S(PAD_L), S(PAD_R));
         SAY("To your own things beside it and back. Or just walk over with the D-pad.", 1, S(PAD_SQUARE));
         SAY("Too much of something? Take it with X, go over to the chest with it and press X again. It is gone then.", 2, S(PAD_CROSS));
+        SAY("Playing with touch: tap the hand to open it, and tap the hand again to close everything.", 1, 0);
         SAY("Backups: in the menu every world has a BACKUP button. Make one there, or put one back. It comes back as a world of its own, so nothing is lost.", 2, 0);
         SAY("Time: your Blockheads go on sleeping and working while the game is closed or the Vita sleeps, for up to a day. When you come back you read what they did.", 2, 0);
+        break;
+    case 6:
+        *title = "CREDITS";
+        SAY("The Blockheads: David Frampton, Majic Jungle Software. For Android: Noodlecake Studios.", 2, 0);
+        SAY("Blockheads Vita: Thousandsum4452, with a lot of help from AI.", 1, 0);
+        SAY("Artist and contributor: Clammy_VI", 1, 0);
+        SAY("vitaGL and vitaShaRK: Rinnegatamante. kubridge and SceShaccCgExt: bythos14.", 1, 0);
+        SAY("reviveheads: Harkavya. taiHEN: yifanlu. VitaShell: TheFloW. And the VitaSDK team.", 1, 0);
+        SAY("Also in here: FFmpeg, FreeType, libpng, zlib and libdeflate.", 1, 0);
+        SAY("This is an unofficial fan project, free for everybody.", 1, 0);
         break;
     default:
         *title = "FIRST STEPS";
@@ -231,7 +245,7 @@ static void paint_page(void) {
         float x = 28;
         bool alone = !l[i].sign[0];
         for (int k = 0; k < 4 && l[i].sign[k]; k++) { ui_button(l[i].sign[k] - 1, x, y + (h - 30) / 2, 30); x += ui_button_width(l[i].sign[k] - 1, 30) + 6; }
-        ui_text(alone ? 28 : 176, y, alone ? 904 : 760, h, l[i].text, 19, 0, alone && g_page < PAGES - 2 ? YELLOW : WHITE);
+        ui_text(alone ? 28 : 176, y, alone ? 904 : 760, h, l[i].text, 19, 0, alone && g_page < 4 ? YELLOW : WHITE);
         y += h + 2;
     }
     ui_button(PAD_L, 300, 503, 28); ui_button(PAD_R, 334, 503, 28);

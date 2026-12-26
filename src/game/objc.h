@@ -32,6 +32,7 @@ static inline void *item_at(void *array, int i) { return i >= 0 && i < count_of(
 float float_of(void *object, void *sel);         // for messages that answer with a float: float_of(o, SEL("value"))
 Rect frame_of(void *view);
 void press(void *button);                        // as a finger in its middle
+void *objc_class(const char *name);               // NULL when the game has no such class
 void *objc_text(const char *utf8);               // an NSString that is never freed
 const char *text_of(void *string, char *to, int size);                     // an NSString as UTF-8; "" for none
 const char *class_of(void *object);              // its name; "" for none

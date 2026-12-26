@@ -1,7 +1,7 @@
 // The Vita app: checks what it needs, sets the game up from the user's APK on the first start, then runs it.
 //
 //   ux0:data/blockheads/game.apk       the user's APK (they copy it there)
-//   ux0:data/blockheads/log.txt        this run's log (log.old.txt: the run before)
+//   ux0:data/blockheads/log.txt        this run's log (log.old.txt: the run before, log.old2.txt the one before that, nine in all)
 //   ux0:data/blockheads/settings.txt   pictures a second, power, log detail
 //   ux0:data/blockheads/worlds         to add worlds, with copies of the player's own (src/setup/worlds.c)
 //   ux0:data/blockheads/lib, shaders   made by setup and by the first start; app: the game's own files and saved worlds
@@ -14,6 +14,7 @@
 #include "../picture.h"
 #include "../sticks.h"
 #include "../../android/bionic.h"
+#include "../../core/keep.h"
 #include "../../core/log.h"
 #include "../../game/autosave.h"
 #include "../../game/ground.h"
@@ -24,6 +25,7 @@
 #include "../../game/parts.h"
 #include "../../gfx/egl.h"
 #include "../../gfx/gl_vita.h"
+#include "../../gfx/queue.h"
 #include "../../gfx/still.h"
 #include "../../android/writer.h"
 #include "../../jni/java_side.h"
@@ -47,7 +49,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define APP_VERSION "0.9.1 (alpha)"
+#define APP_VERSION "0.10.4 (alpha)"
 #define SCREEN_W 960
 #define SCREEN_H 544
 
@@ -108,8 +110,24 @@ static void show_picture(void) {
     LOGI("vita", "the game's first pictures are up");
     if (!g_keep_details) log_set_level(LOG_INFO);
 }
+static void effects_ready(int n, int all) {      // once, on the first start of this version
+    char label[160];
+    if (!g_text_screen) return;
+    sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+    snprintf(label, sizeof label, "Preparing the effects (only once): %d of %d", n + 1, all);
+    screen_progress((float)n / (float)all, label);
+}
+static int g_game_mask;
+static void on_drawing_thread(void) {            // first thing there (queue.h): not on the first processor, where the system likes to be too
+    const SceUID me = sceKernelGetThreadId();
+    const int was = sceKernelGetThreadCpuAffinityMask(me), r = sceKernelChangeThreadCpuAffinityMask(me, SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2);
+    LOGI("vita", "processors: the game's thread %#x, the drawing thread %#x (was %#x, %#x)", (unsigned)g_game_mask, (unsigned)sceKernelGetThreadCpuAffinityMask(me), (unsigned)was, (unsigned)r);
+}
 static void on_game_thread(void) {               // first thing on the thread that will draw
     gfx_start(SCREEN_W, SCREEN_H, KEEP_FREE);
+    gfx_effects(effects_ready);
+    g_game_mask = sceKernelGetThreadCpuAffinityMask(sceKernelGetThreadId());
+    gq_start(on_drawing_thread);
     log_memory("graphics started");
 }
 
@@ -309,6 +327,7 @@ int main(void) {
     sym_override_table(g_photo_syms);
     sym_override_table(g_egl_syms);
     sym_override_table(g_gl_vita_syms);
+    if (!set.one_thread) gq_setup((const SymEntry *const[]){ g_gl_syms, g_gl_more_syms, g_gl_vita_syms }, 3, (const SymEntry *const[]){ g_gl_state_syms }, 1);
     g_show_picture = show_picture;
     g_gfx_programs = programs_ready;
     g_game_progress = show_progress;
@@ -325,6 +344,7 @@ int main(void) {
     unsigned seen = 0;
     unsigned long shown_were = 0;
     float worst_ms = 0;
+    log_somebody_flushes();
     for (;;) {
         SceAppMgrSystemEvent ev;
         ev.systemEvent = 0;
@@ -368,6 +388,8 @@ int main(void) {
             LOGI("speed", "a picture: %.1f ms the world, %.1f ms drawing it, of that %.1f ms in %u draws; the thread really ran %.1f ms; sticks %d,%d and %d,%d", (double)q.update_ms, (double)q.render_ms, (double)q.draws_ms, q.draws,
                  (double)(r - ran) / 1000.0 / n, pad.lx, pad.ly, pad.rx, pad.ry);
             ran = r;
+            QueueUse d = gq_use();
+            if (gq_on() && d.pictures) LOGI("speed", "drawing on the second processor: %.1f ms a picture; the game waited %.1f ms at the end of one and asked %u things", (double)d.busy_us / 1000.0 / d.pictures, (double)d.waited_us / 1000.0 / d.pictures, d.asked);
             GroundUse g = ground_use();
             if (g.built || g.spared) LOGI("speed", "the ground: %u blocks built, %u of them by another processor, %.1f ms each; %u had not changed", g.built, g.aside, g.built ? (double)g.us / 1000.0 / g.built : 0.0, g.spared);
             log_memory("running");
@@ -382,6 +404,7 @@ int main(void) {
     game_background(true);                       // the game's own threads do the saving
     for (int i = 0; i < 30 || (late_waiting() && i < 200); i++) plat_sleep_ms(100);         // and the memory card gets all of it
     late_settle();
+    keep_wait(3000);
     log_close();
     sceKernelExitProcess(0);
     return 0;

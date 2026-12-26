@@ -70,7 +70,7 @@ static uint32_t u32(const uint8_t *p) { return u16(p) | u16(p + 2) << 16; }
 static uint64_t be(const uint8_t *p, unsigned n) { uint64_t v = 0; while (n--) v = v << 8 | *p++; return v; }
 // Looks for a key in the tree of pages below "page"; with sub: for a named database, whose root page it returns in "size".
 static const uint8_t *look_up(Data d, uint32_t page, const char *key, bool sub, size_t *size, int depth) {
-    if (depth > 16 || (uint64_t)(page + 1) * PAGE > d.n) return NULL;
+    if (depth > 16 || ((uint64_t)page + 1) * PAGE > d.n) return NULL;             // an empty tree has page 0xffffffff
     const uint8_t *p = d.p + (size_t)page * PAGE;
     uint32_t flags = u16(p + 6), low = u16(p + 8);
     if (low < 12 || low > PAGE) return NULL;
@@ -88,8 +88,8 @@ static const uint8_t *look_up(Data d, uint32_t page, const char *key, bool sub, 
         size_t n = a | (size_t)b << 16;
         const uint8_t *v = q + 8 + ks;
         if (sub) { if (n < 28) return NULL; *size = u32(v + 24); return v; }
-        if (f & 1) { uint64_t o = (uint64_t)u32(v) * PAGE + 12; if (o + n > d.n) return NULL; v = d.p + o; }
-        else if (at + 8 + ks + n > PAGE) return NULL;
+        if (f & 1) { uint64_t o = (uint64_t)u32(v) * PAGE + 12; if (o + n > d.n) return NULL; v = d.p + (size_t)o; }
+        else if ((uint64_t)at + 8 + ks + n > PAGE) return NULL;
         *size = n;
         return v;
     }
@@ -115,14 +115,14 @@ static bool binary_text(const uint8_t *v, size_t n, const char *key, char *to, s
     if (!os || os > 8 || !rs || rs > 8 || count > n || top >= count || table > n || count * os > n - table) return false;
 #define OBJECT(i) ((i) < count ? be(v + table + (i) * os, os) : n)
     uint64_t o = OBJECT(top);
-    if (o + 12 > n || v[o] >> 4 != 0xd) return false;
+    if (o > n || o + 12 > n || v[o] >> 4 != 0xd) return false;
     uint64_t many = v[o] & 15, at = o + 1;
     if (many == 15) { unsigned s = 1u << (v[at] & 15); if (s > 8) return false; many = be(v + at + 1, s); at += 1 + s; }
     if (many > n || at + many * 2 * rs > n) return false;
     for (uint64_t i = 0; i < many; i++) {
         for (int value = 0; value < 2; value++) {
             uint64_t s = OBJECT(be(v + at + (i + (value ? many : 0)) * rs, rs));
-            if (s + 1 > n || (v[s] >> 4 != 5 && v[s] >> 4 != 6)) break;
+            if (s >= n || (v[s] >> 4 != 5 && v[s] >> 4 != 6)) break;
             unsigned step = v[s] >> 4 == 5 ? 1 : 2;
             uint64_t len = v[s++] & 15;
             if (len == 15) { unsigned w = s < n ? 1u << (v[s] & 15) : 9; if (w > 8 || s + 1 + w > n) break; len = be(v + s + 1, w); s += 1 + w; }

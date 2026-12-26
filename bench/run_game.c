@@ -8,7 +8,10 @@
 #include "../src/game/photo.h"
 extern void fake_gl_alive(void) __attribute__((weak));
 #include "../src/gfx/still.h"
+#include "../src/gfx/queue.h"
+#include "../src/game/ground.h"
 #include "../src/gfx/egl.h"
+#include "../src/gfx/effects.h"
 #include "../src/jni/java_side.h"
 #include "../src/platform/platform.h"
 #include "../src/loader/so_loader.h"
@@ -26,7 +29,9 @@ extern void fake_gl_alive(void) __attribute__((weak));
 #include <unistd.h>
 extern const SymEntry g_gl_state_syms[], g_gl_syms[], g_gl_more_syms[], g_gl_bench_syms[];
 unsigned long g_swaps;
+unsigned long g_shot_now;
 static size_t g_peak;                            // most heap in use, seen once a second
+size_t g_heap_low = ~(size_t)0, g_heap_high;     // since bench/save_check.c last looked
 // Processor time of the thread that draws, per picture.
 static uint64_t g_cpu_us;
 static void count_cpu(void) {
@@ -37,14 +42,22 @@ static void count_cpu(void) {
     if (last) g_cpu_us += now - last;
     last = now;
 }
+extern void tour_tick(unsigned long, void *);
+// BH_QUEUE=0: everything is drawn on the game's own thread, as until 0.10.1. The looks at single draws need that too.
+bool gq_wanted(void);
+bool gq_wanted(void) { static const char *const one[] = { "BH_GLOW", "BH_TWIN", "BH_COST", "BH_PIXEL", "BH_TIE", "BH_SAME", "BH_CORNERS", "BH_ITEMS" }; if (getenv("BH_QUEUE")) return atoi(getenv("BH_QUEUE")) != 0; for (unsigned i = 0; i < sizeof one / sizeof *one; i++) if (getenv(one[i])) return false; return true; }
+#ifndef REAL_GL
+static void nothing_to_show(void) {}
+static void start_queue(void) { if (gq_wanted()) gq_start(NULL); }
+#endif
 #ifdef REAL_GL
-extern void real_gl_start(void), real_gl_picture(unsigned long);
-extern void heavy_tick(unsigned long, void *);
+extern void real_gl_start(void), real_gl_picture(void);
+extern void heavy_tick(unsigned long, void *), each_tick(unsigned long, void *);
 extern void fake_gl_alive(void) __attribute__((weak));
-static void swap(void) { real_gl_picture(++g_swaps); heavy_tick(g_swaps, game_view_controller()); tour_tick(g_swaps, game_view_controller()); }
+static void swap(void) { ++g_swaps; heavy_tick(g_swaps, game_view_controller()); tour_tick(g_swaps, game_view_controller()); each_tick(g_swaps, game_view_controller()); }
 #else
-extern void bench_profile_thread(void), heavy_tick(unsigned long, void *);
-extern void sound_trace(void), rebuild_trace(void), barrier_count(unsigned long), tile_study(void), check_faster(unsigned long, void *);
+extern void bench_profile_thread(void), heavy_tick(unsigned long, void *), tour_tick(unsigned long, void *), each_tick(unsigned long, void *);
+extern void sound_trace(void), rebuild_trace(void), barrier_count(unsigned long), tile_study(void), save_check(void), check_faster(unsigned long, void *);
 // BH_A9="PICTURE:COUNT": from that picture on, so many pictures are counted by tools/a9 (needs the emulator with the plugin: tests/a9.sh), then it ends.
 static void a9(void) {
     static unsigned long from, n;
@@ -61,16 +74,21 @@ static void a9(void) {
     fprintf(stderr, "a9: %lu pictures in %u ms of the game's clock\n", n, (unsigned)(plat_ms() - t0));
     FILE *f = fopen("/tmp/a9-map.txt", "w");
     if (f) { fprintf(f, "%lu\n", n); for (const SoModule *m = so_modules(); m; m = m->next) fprintf(f, "%lx %lx %s\n", (unsigned long)m->base, (unsigned long)m->span, m->name); fclose(f); }
+    FILE *in = fopen("/proc/self/maps", "r"), *to = fopen("/tmp/h1/a9-libs.txt", "w");          // where the C library lies: tools/a9/read.py names its functions too
+    for (int c; in && to && (c = fgetc(in)) != EOF; ) fputc(c, to);
+    if (to) fclose(to);
     _exit(0);
 }
-static void swap(void) { a9(); if (!g_swaps) { bench_profile_thread(); sound_trace(); rebuild_trace(); tile_study(); } g_swaps++; { extern unsigned long g_study_pictures; g_study_pictures = g_swaps; } barrier_count(g_swaps); check_faster(g_swaps, game_view_controller()); count_cpu(); { extern void bench_profile_picture(void); bench_profile_picture(); } heavy_tick(g_swaps, game_view_controller()); tour_tick(g_swaps, game_view_controller()); }
+extern void state_picture(void) __attribute__((weak));
+static void swap(void) { if (state_picture) state_picture(); a9(); if (!g_swaps) { bench_profile_thread(); sound_trace(); rebuild_trace(); tile_study(); save_check(); } g_swaps++; { extern unsigned long g_study_pictures; g_study_pictures = g_swaps; } barrier_count(g_swaps); check_faster(g_swaps, game_view_controller()); count_cpu(); { extern void bench_profile_picture(void); bench_profile_picture(); } heavy_tick(g_swaps, game_view_controller()); tour_tick(g_swaps, game_view_controller()); each_tick(g_swaps, game_view_controller()); }
 #endif
 // BH_TOUCH="60:t480,480;200:s600,300,300,300": at picture 60 tap there, at picture 200 swipe from the first point to the second;
 // "300:bMASK,PICTURES" holds Vita buttons (bits of PAD_..., src/game/controls.h); "300:lX,Y,PICTURES" and "300:rX,Y,PICTURES" hold a stick.
 // "300:cMASK,X,Y,PICTURES" holds buttons and the left stick together.
+// "300:dN,X,Y", "300:mN,X,Y" and "300:uN,X,Y": finger N goes down, moves and is lifted.
 // "300:k4" presses Android key 4 (back); "900:q1" leaves the app as Android does (q0: comes back).
 static void *watch_heap(void *unused) {          // the peak, looked at 200 times a second
-    for (;;) { struct mallinfo2 mi = mallinfo2(); if (mi.uordblks + mi.hblkhd > g_peak) g_peak = mi.uordblks + mi.hblkhd; plat_sleep_ms(5); }
+    for (;;) { struct mallinfo2 mi = mallinfo2(); size_t u = mi.uordblks + mi.hblkhd; if (u > g_peak) g_peak = u; if (u > g_heap_high) g_heap_high = u; if (u < g_heap_low) g_heap_low = u; plat_sleep_ms(5); }
     return unused;
 }
 static bool stop_soon(void) { static int n; return ++n > 9; }
@@ -84,6 +102,9 @@ static void *touches(void *script) {
         printf("picture %lu: %s\n", g_swaps, t);
         LOGI("bench", "picture %lu: %s", g_swaps, t);
         if (what == 'q') { game_background(a != 0); continue; }
+        if (what == 'w') { unsigned long to = g_swaps + (unsigned long)a; while (g_swaps < to) plat_sleep_ms(3); continue; }
+        if (what == 'p') { extern unsigned long g_shot_now; g_shot_now = g_swaps + 2; while (g_swaps < g_shot_now + 1) plat_sleep_ms(3); continue; }
+        if (what == 'd' || what == 'm' || what == 'u') { TouchPoint f = { (int)a, b, c }; game_touch(what == 'd' ? TOUCH_DOWN : what == 'm' ? TOUCH_MOVE : TOUCH_UP, &f, 1); continue; }
         if (what == 'b' || what == 'l' || what == 'r' || what == 'c') {
             PadState pad = { 0 }, none = { 0 };
             int hold = (int)(what == 'b' ? b : what == 'c' ? d : c);
@@ -110,6 +131,20 @@ static void *touches(void *script) {
     }
     return NULL;
 }
+// BH_LIVE=FIFO: touches as in BH_TOUCH, a line at a time, while the game runs; "0:" is now, "0:w30" waits so many pictures, "0:p1" saves a picture.
+static void *live(void *path) {
+    for (;;) {
+        FILE *f = fopen(path, "r");
+        static char line[4000];
+        if (!f) return NULL;
+        while (fgets(line, sizeof line, f)) { line[strcspn(line, "\n")] = 0; touches(line); printf("LIVE done at picture %lu\n", g_swaps); fflush(stdout); }
+        fclose(f);
+    }
+}
+static bool make_effect(const char *name, const char *v, const char *f) {
+    if (!strcmp(name, getenv("BH_PREPARE"))) { printf("BH_PREPARE: stops at %s\n", name); fflush(stdout); _exit(9); }
+    return strlen(v) > 20 && strlen(f) > 20;
+}
 int main(int argc, char **argv) {
     char p[512];
     snprintf(p, sizeof p, "%s/log.txt", plat_data_dir());
@@ -135,20 +170,37 @@ int main(int argc, char **argv) {
     sym_override_table(g_gl_state_syms);
     sym_override_table(g_photo_syms);
     sym_override_table(g_egl_syms);
-    g_show_picture = swap;
+    g_picture_done = swap;
+#ifdef REAL_GL
+    g_show_picture = real_gl_picture;
+#else
+    g_show_picture = nothing_to_show;
+#endif
     sym_override_table(g_gl_bench_syms);
+    { extern void same_setup(void); same_setup(); }
     jni_init();
+    if (gq_wanted()) gq_setup((const SymEntry *const[]){ g_gl_syms, g_gl_more_syms, g_gl_bench_syms }, 3, (const SymEntry *const[]){ g_gl_state_syms }, 1);
 #ifdef REAL_GL
     g_game_on_main_thread = real_gl_start;
+#else
+    g_game_on_main_thread = start_queue;
 #endif
     java_configure(&(JavaConfig){ 960, 544, "en", "US" });
     if (!game_load(&(GameSetup){ argv[1], 960, 544, getenv("BH_FPS") ? atoi(getenv("BH_FPS")) : 0 })) { log_flush(); return 1; }
     printf("ALL LIBRARIES STARTED\n");
+    if (getenv("BH_PREPARE")) {                  // BH_PREPARE=NAME: the effects are made ahead (src/gfx/effects.c), only counted here; at the one called NAME the app stops
+        char f[600];
+        snprintf(f, sizeof f, "%s/shaders", plat_data_dir());
+        int n = effects_prepare(f, make_effect, NULL);
+        printf("BH_PREPARE: %d prepared\n", n);
+        return 0;
+    }
     if (argc > 3) return 0;
     if (!game_start()) return 1;
     pthread_t tt;
     pthread_create(&tt, NULL, watch_heap, NULL);
     if (getenv("BH_TOUCH")) pthread_create(&tt, NULL, touches, strdup(getenv("BH_TOUCH")));
+    if (getenv("BH_LIVE")) pthread_create(&tt, NULL, live, getenv("BH_LIVE"));
     extern void bag_fuzz_start(void);
     bag_fuzz_start();
     extern void bench_profile_start(void), bench_profile_end(void);
@@ -164,6 +216,7 @@ int main(int argc, char **argv) {
         struct mallinfo2 mi = mallinfo2();
         if (mi.uordblks + mi.hblkhd > g_peak) g_peak = mi.uordblks + mi.hblkhd;
         if (s % 5 == 4) { FileUse u = bionic_file_use(); GameSpeed g = game_speed(); printf("      card: %u writes (%u KB), %u syncs, %u reads: %u ms, %u on the drawing thread; speed %.1f aim %d work %.1f longest %.0f\n", u.writes, u.kb, u.syncs, u.reads, u.ms, u.drawing_ms, (double)g.fps, g.aim, (double)g.work_ms, (double)g.worst_us / 1000.0); }
+        if (s % 5 == 4 && gq_on()) { extern void gq_report(void); static unsigned long was; QueueUse u = gq_use(); const unsigned long d = g_swaps - was; was = g_swaps; if (d) printf("      the queue: %.2f ms a picture on the other thread, %.2f ms waited at the end of one, %.1f questions a picture\n", u.busy_us / 1000.0 / d, u.waited_us / 1000.0 / d, (double)u.asked / d); gq_report(); }
         if (s % 5 == 4) printf("%d s: %lu pictures shown, %lu draws, %lu clears, %lu shaders, %lu textures (%lu KB), heap %zu MB (peak %zu)\n", s + 1, g_swaps, g_fake_gl.draws, g_fake_gl.clears,
             g_fake_gl.shaders, g_fake_gl.textures, g_fake_gl.tex_pixels / 1024, (mi.uordblks + mi.hblkhd) >> 20, g_peak >> 20);
         if (s % 5 == 4 && fake_gl_alive) fake_gl_alive();
@@ -182,6 +235,8 @@ int main(int argc, char **argv) {
             wb = g_own_bytes; wo = g_own_draws; wd = g_vbo_draws; wu = g_uniforms; wp = g_programs;
 #endif
             { Parts q = parts_use(); printf("      a picture: update %.1f ms, render %.1f ms, of that %.1f ms in %u draws\n", (double)q.update_ms, (double)q.render_ms, (double)q.draws_ms, q.draws); }
+            { extern void still_table(unsigned *, unsigned *, unsigned *); unsigned a, b, c; still_table(&a, &b, &c); printf("      table of pieces: %u, at most %u, no room %u times\n", a, b, c); }
+            { GroundUse u = ground_use(); printf("      ground: %u built, %u of them aside, %u had not changed\n", u.built, u.aside, u.spared); }
             { StillUse u = still_use(); if (g_swaps > was_n) printf("      a picture: %lu KB of geometry sent, %lu KB not; %u pieces kept, %u KB\n", u.sent_kb / (g_swaps - was_n), u.saved_kb / (g_swaps - was_n), u.pieces, u.kb); }
             was_v = g_fake_gl.vertices; was_i = g_fake_gl.indices; was_d = g_fake_gl.draws;
             was_n = g_swaps; was_us = g_cpu_us; was_all = all;

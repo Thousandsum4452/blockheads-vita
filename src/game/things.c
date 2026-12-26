@@ -8,6 +8,7 @@
 // the conditions are those at the start of the game's own functions, read from its code. Everything else goes the way it always did,
 // and so does the first thing of every list. BH_THINGS=1 on the bench lets the game do each skipped one too, and compares.
 #include "things.h"
+#include "items.h"
 #include "objc.h"
 #include "../core/log.h"
 #include "../gfx/still.h"
@@ -20,6 +21,7 @@
 typedef struct Node { struct Node *left, *right, *parent; int black; uint32_t key[2]; char *thing; } Node;                       // of a std::map<number, DynamicObject *>
 typedef struct { uint64_t w[8]; } Matrix;           // 16 floats; begins at an even place among the arguments
 #define KINDS 65
+#define ITEMS 14                                  // the list of loose items
 // The fields, at the places they have in this version of the game (things_setup() makes sure): reading them must cost next to nothing.
 #define FIELDS(F) F(DynamicWorld, world, 4) F(DynamicWorld, server, 16) F(DynamicWorld, client, 20) F(DynamicWorld, dynamicObjects, 60) F(DynamicWorld, sendUnreliableCounter, 9476) F(World, worldWidthMacro, 12) F(World, worldTime, 648) \
     F(DynamicObject, pos, 16) F(DynamicObject, floatPos, 24) F(DynamicObject, needsRemoved, 48) F(DynamicObject, updateNeedsToBeSent, 49) F(DynamicObject, creationDataNeedsToBeSent, 50) F(DynamicObject, unreliableUpdateNeedsToBeSent, 51) F(DynamicObject, isNet, 52) \
@@ -223,8 +225,52 @@ static Draw g_draw_items, g_draw_things;
     if (g_verify) { g_m[0] = p; g_m[1] = m; } \
     original(self, cmd, dt, p, m, x0, x1, y0, y1, hide); \
     g_dyn = NULL; g_draw_dt = false; }
-DRAWING(draw_items, g_draw_items)
+DRAWING(draw_items_theirs, g_draw_items)
 DRAWING(draw_things, g_draw_things)
+// The same loop for loose items, with the cubes among them drawn by items.c.
+static void draw_items_ours(void *self, uint32_t dt, const Matrix *p, const Matrix *m, int x0, int x1, int y0, int y1) {
+    const ItemsView v = { (const float *)(const void *)p, (const float *)(const void *)m, dt, x0, x1, y0, y1 };
+    g_dyn = self; g_dt = dt; g_draw_dt = true; g_view.x0 = x0; g_view.x1 = x1; g_view.y0 = y0; g_view.y1 = y1;
+    items_begin(self, &v);
+    for (Node *n = AT(Node *, self, DynamicWorld_dynamicObjects + ITEMS * 12); !is_end(n); n = walk(after(n), out_of_sight, true)) {
+        char *o = n->thing;
+        if (items_too_many(AT(Square, o, DynamicObject_pos).x, AT(int, o, FreeBlock_itemType)) || (kind_of(o)->update == ITEM && items_draw(o))) continue;
+        items_end();
+        ((void (*)(void *, void *, uint32_t, Matrix, Matrix, int, int, int, int))(void *)g_send)(o, SEL(DRAW), dt, *p, *m, x0, x1, y0, y1);
+    }
+    items_end();
+    g_dyn = NULL; g_draw_dt = false;
+}
+// Bench, BH_ITEMS=1 with BH_SAME=1: both ways, and compares what each draw had to go by.
+extern void same_start(void) __attribute__((weak)); extern int same_stop(uint32_t *) __attribute__((weak)); extern bool same_on(void) __attribute__((weak));
+extern void same_compare(const char *, const uint32_t *, int, const uint32_t *, int) __attribute__((weak));
+static void both_ways(void *self, void *cmd, uint32_t dt, Matrix p, Matrix m, int x0, int x1, int y0, int y1, int hide) {
+    static uint32_t a[4001], b[4001], was[4000][2], theirs[4000][2];
+    int n = 0;
+    g_dyn = self;
+    #define EACH for (Node *q = (n = 0, AT(Node *, self, DynamicWorld_dynamicObjects + ITEMS * 12)); !is_end(q) && n < 4000; q = after(q), n++)
+    EACH { was[n][0] = AT(uint32_t, q->thing, FreeBlock_bounceTimer); was[n][1] = AT(uint32_t, q->thing, FreeBlock_rotation); }
+    same_start(); draw_items_theirs(self, cmd, dt, p, m, x0, x1, y0, y1, hide);
+    const int na = same_stop(a);
+    g_dyn = self;
+    EACH { theirs[n][0] = AT(uint32_t, q->thing, FreeBlock_bounceTimer); theirs[n][1] = AT(uint32_t, q->thing, FreeBlock_rotation); AT(uint32_t, q->thing, FreeBlock_bounceTimer) = was[n][0]; AT(uint32_t, q->thing, FreeBlock_rotation) = was[n][1]; }
+    same_start(); draw_items_ours(self, dt, &p, &m, x0, x1, y0, y1);
+    const int nb = same_stop(b);
+    static int clocks;
+    g_dyn = self;
+    EACH if ((theirs[n][0] != AT(uint32_t, q->thing, FreeBlock_bounceTimer) || theirs[n][1] != AT(uint32_t, q->thing, FreeBlock_rotation)) && clocks++ < 20) printf("SAME: item %d: its clocks are not the same\n", n);
+    #undef EACH
+    g_dyn = NULL;
+    same_compare("items", a, na, b, nb);
+}
+static void draw_items(void *self, void *cmd, uint32_t dt, Matrix p, Matrix m, int x0, int x1, int y0, int y1, int hide) {
+    static int how = -1;                         // BH_ITEMS=0: the game's own way
+    if (how < 0) how = plat_is_bench() && getenv("BH_ITEMS") ? atoi(getenv("BH_ITEMS")) : 2;
+    if (hide == 3) return;                       // as the game does
+    if (!items_ready() || !how || g_verify) draw_items_theirs(self, cmd, dt, p, m, x0, x1, y0, y1, hide);
+    else if (how == 1 && same_on && same_on()) both_ways(self, cmd, dt, p, m, x0, x1, y0, y1, hide);
+    else draw_items_ours(self, dt, &p, &m, x0, x1, y0, y1);
+}
 
 void things_setup(uintptr_t app) {
     int missing = 0;
@@ -245,4 +291,5 @@ void things_setup(uintptr_t app) {
     *(void **)&g_draw_items = so_hook_arm_keep(app + starts[1], (void *)draw_items);
     *(void **)&g_draw_things = so_hook_arm_keep(app + starts[2], (void *)draw_things);
     so_hook_arm(tree, (void *)next);
+    items_setup(app);
 }

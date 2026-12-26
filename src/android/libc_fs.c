@@ -159,6 +159,24 @@ static void wrote_file(int fd, const void *buf, size_t n, long at) {   // n byte
     pthread_mutex_unlock(&g_map_mtx);
 }
 
+// For the bench: every large map as it is now, in DIR/commit-FILE-N.mdb.
+int bionic_maps_dump(const char *dir, int n) {
+    int done = 0;
+    pthread_mutex_lock(&g_map_mtx);
+    for (int i = 0; i < 256; i++) {
+        const MapEntry *m = &g_maps_tbl[i];
+        if (!m->addr || !m->file || m->len < (4u << 20) || !m->top) continue;
+        char part[400], path[400];
+        snprintf(path, sizeof path, "%s/commit-%08x-%d.mdb", dir, (unsigned)m->file, n);
+        snprintf(part, sizeof part, "%s/part", dir);
+        FILE *f = fopen(part, "wb");
+        if (!f) continue;
+        const bool ok = fwrite(m->addr, 1, m->top, f) == m->top;
+        if (fclose(f) == 0 && ok && rename(part, path) == 0) done++;
+    }
+    pthread_mutex_unlock(&g_map_mtx);
+    return done;
+}
 // For the bench: is every shared map the same as its file, once nothing waits any more? Returns the number of differences.
 int bionic_maps_check(void) {
     int bad = 0;

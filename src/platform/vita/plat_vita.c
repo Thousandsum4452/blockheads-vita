@@ -98,7 +98,7 @@ bool plat_vita_exec_ok(void) {
 void *plat_big_alloc(size_t size) {
     void *p = NULL;
     SceUID id = sceKernelAllocMemBlock("bh_big", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, (SceSize)((size + 0xfff) & ~(size_t)0xfff), NULL);
-    if (id < 0 || sceKernelGetMemBlockBase(id, &p) < 0) { LOGE("vita", "no room for a block of %u MB (%#x)", (unsigned)(size >> 20), (unsigned)id); return NULL; }
+    if (id < 0 || sceKernelGetMemBlockBase(id, &p) < 0) { LOGI("vita", "no room for a block of %u MB at the moment (%#x)", (unsigned)(size >> 20), (unsigned)id); return NULL; }
     memset(p, 0, size);
     LOGI("vita", "a block of %u MB for a saved world", (unsigned)(size >> 20));
     return p;

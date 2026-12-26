@@ -1,5 +1,7 @@
 // See ui.h. Views hold their frame in screen pixels, as Apportable gives them. Text is drawn with the game's own font.
+#include "signs.h"
 #include "ui.h"
+#include "sign_text.h"
 #include "controls_screen.h"
 #include "../android/bionic.h"
 #include "../android/vfs.h"
@@ -127,7 +129,7 @@ static jvalue v_remove(ARGS) { ON(v, View *c = view_of(a[0].l); if (c && c->pare
 static jvalue v_move(ARGS) { ON(v, if (a[0].i >= 0 && a[0].i < v->n) attach(v, v->child[a[0].i], a[1].i)); }
 static jvalue v_frame(ARGS) { ON(v, frame_from(v, a[0].l)); }
 static jvalue v_hidden(ARGS) { ON(v, v->hidden = a[0].z); }
-static jvalue t_editable(ARGS) { ON(v, v->fixed = !a[0].z); }
+static jvalue t_editable(ARGS) { ON(v, v->fixed = !a[0].z; if (v->fixed) v->align = 1); }                       // a long message. The game wants it in the middle, but the iOS layer does not pass that on
 static jvalue v_alpha(ARGS) { ON(v, v->alpha = a[0].f); }
 static jvalue v_bg(ARGS) { ON(v, v->bg = (uint32_t)a[0].i); }
 static jvalue v_clip(ARGS) { ON(v, v->clip = a[0].z); }
@@ -210,22 +212,33 @@ __attribute__((optimize("O3"))) static void fill(Clip c, float l, float t, float
     }
     if (c.y0 < c.y1 && g_to.own) g_visible = true;
 }
-static void picture(Clip c, float l, float t, float w, float h, const Picture *p, uint32_t alpha) {
+static void columns(Clip c, float l, float t, float w, float h, const Picture *p, int from, int n, uint32_t alpha) {                     // n columns of it, from that one on
     if (!p || w < 1 || h < 1) return;
     c = meet(c, l, t, w, h);
     if (c.x0 >= c.x1 || c.y0 >= c.y1) return;
     g_visible = true;
-    int32_t dx = (int32_t)((float)p->w / w * 65536), dy = (int32_t)((float)p->h / h * 65536);
+    int32_t dx = (int32_t)((float)n / w * 65536), dy = (int32_t)((float)p->h / h * 65536);
     for (int y = c.y0; y < c.y1; y++) {
         int sy = (int)(((int64_t)((float)(y - l * 0) - t) * dy) >> 16);
         const uint32_t *row = p->px + (sy < 0 ? 0 : sy >= p->h ? p->h - 1 : sy) * p->w;
         int64_t sx = (int64_t)((float)c.x0 - l) * dx;
         for (int x = c.x0; x < c.x1; x++, sx += dx) {
             int i = (int)(sx >> 16);
-            uint32_t s = row[i < 0 ? 0 : i >= p->w ? p->w - 1 : i];
+            uint32_t s = row[from + (i < 0 ? 0 : i >= n ? n - 1 : i)];
             over(&g_to.px[y * g_to.w + x], alpha == 255 ? s : scale_px(s, alpha));
         }
     }
+}
+static void picture(Clip c, float l, float t, float w, float h, const Picture *p, uint32_t alpha) { if (p) columns(c, l, t, w, h, p, 0, p->w, alpha); }
+// A button that is wider than its picture: only the middle is stretched, so that its edges and corners stay as they are.
+static void button(Clip c, float l, float t, float w, float h, const Picture *p, uint32_t alpha) {
+    if (!p || p->h < 1) return;
+    const int edge = p->h / 4;
+    const float by = h / (float)p->h, side = floorf((float)edge * by + 0.5f);
+    if (w < (float)p->w * by + 2 || p->w < edge * 3) { picture(c, l, t, w, h, p, alpha); return; }
+    columns(c, l, t, side, h, p, 0, edge, alpha);
+    columns(c, l + side, t, w - 2 * side, h, p, edge, p->w - 2 * edge, alpha);
+    columns(c, l + w - side, t, side, h, p, p->w - edge, edge, alpha);
 }
 
 static FT_Library g_ft;
@@ -341,9 +354,14 @@ static void paint(const View *v, float px, float py, Clip c, float alpha) {
     bool behind = v->parent && v->parent->kind == V_WINDOW && (v->bg >> 24) == 255 && v->w * v->h > W * H * 0.9f;
     if (v->kind != V_WINDOW && !behind) fill(c, l, t, v->w, v->h, v->bg, al);
     const Picture *p = v->highlighted && v->pic[1] ? v->pic[1] : v->pic[0];
-    picture(c, l, t, v->w, v->h, p, v->disabled ? al / 2 : al);
-    if (v->many) text(meet(c, l, t, v->w, v->h), l + 8, t + 6, v->w - 16, text(c, 0, 0, v->w - 16, 0, v->text, v->size, 0, 0, 0, 0, false), v->text, v->size, v->align, 0, v->color, al, true);
-    else if (v->kind == V_LABEL || v->kind == V_FIELD) text(meet(c, l - 4, t - 4, v->w + 8, v->h + 8), l, t, v->w, v->h, v->text, v->size, v->align, v->lines, v->color, al, true);
+    (v->kind == V_BUTTON ? button : picture)(c, l, t, v->w, v->h, p, v->disabled ? al / 2 : al);
+    if (v->many) {
+        const float w = v->w - 16;
+        float size = v->size, tall = text(c, 0, 0, w, 0, v->text, size, 0, 0, 0, 0, false);
+        // A message with more to say than there is room for: a finger could move it on a phone, but nothing tells that there is more. Smaller letters show all of it.
+        while (v->fixed && tall > v->h - 12 && size > v->size * 0.6f) tall = text(c, 0, 0, w, 0, v->text, size -= 1, 0, 0, 0, 0, false);
+        text(meet(c, l, t, v->w, v->h), l + 8, t + 6, w, tall, v->text, size, v->align, 0, v->color, al, true);
+    } else if (v->kind == V_LABEL || v->kind == V_FIELD) text(meet(c, l - 4, t - 4, v->w + 8, v->h + 8), l, t, v->w, v->h, v->text, v->size, v->align, v->lines, v->color, al, true);
     for (int i = 0; i < v->n; i++) paint(v->child[i], l - v->ox, t - v->oy, c, alpha);
 }
 
@@ -453,26 +471,24 @@ float ui_text_width(const char *s, float size) {
 }
 
 // ---- the signs of the Vita's buttons ---------------------------------------------------------------------------
-static float line_to(float px, float py, float ax, float ay, float bx, float by) {                                      // how far a point is from a line
-    float dx = bx - ax, dy = by - ay, t = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy);
-    t = fmaxf(0, fminf(1, t));
-    return hypotf(px - ax - dx * t, py - ay - dy * t);
+static void dot(int x, int y, uint32_t argb, float cover) {
+    if (cover > 0 && x >= 0 && y >= 0 && x < g_to.w && y < g_to.h) over(&g_to.px[y * g_to.w + x], scale_px(premul(argb), (uint32_t)(fminf(cover, 1) * 255 + 0.5f)));
 }
-static float sign_shape(int button, float x, float y) {                    // x, y: -1..1 in the round button; how far from the lines of the sign
-    switch (button) {
-    case PAD_CROSS: return fminf(line_to(x, y, -0.42f, -0.42f, 0.42f, 0.42f), line_to(x, y, -0.42f, 0.42f, 0.42f, -0.42f));
-    case PAD_CIRCLE: return fabsf(hypotf(x, y) - 0.47f);
-    case PAD_SQUARE: return fabsf(fmaxf(fabsf(x), fabsf(y)) - 0.42f);
-    default: return fminf(line_to(x, y, 0, -0.56f, 0.52f, 0.34f), fminf(line_to(x, y, 0, -0.56f, -0.52f, 0.34f), line_to(x, y, -0.52f, 0.34f, 0.52f, 0.34f)));
+static void sign(int which, float x, float y, float size, uint32_t argb) {                                                    // sharp at 28 pixels, smooth at other sizes
+    x = roundf(x); y = roundf(y);
+    for (int py = 0; py < (int)ceilf(size); py++) for (int px = 0; px < (int)ceilf(size); px++) {
+        int n = 0;
+        for (int k = 0; k < 16; k++) {
+            const int sx = (int)(((float)px + ((float)(k & 3) + 0.5f) / 4) * SIGN_SIZE / size), sy = (int)(((float)py + ((float)(k >> 2) + 0.5f) / 4) * SIGN_SIZE / size);
+            if (sx < SIGN_SIZE && sy < SIGN_SIZE) n += g_signs[which][sy] >> sx & 1;
+        }
+        dot((int)x + px, (int)y + py, argb, (float)n / 16);
     }
 }
 static const char *button_word(int button) { return button == PAD_L ? "L" : button == PAD_R ? "R" : button == PAD_START ? "START" : button == PAD_SELECT ? "SELECT" : NULL; }
 float ui_button_width(int button, float size) {
     const char *word = button_word(button);
     return word ? fmaxf(size, ui_text_width(word, size * 0.62f) + size * 0.5f) : size;
-}
-static void dot(int x, int y, uint32_t argb, float cover) {
-    if (cover > 0 && x >= 0 && y >= 0 && x < g_to.w && y < g_to.h) over(&g_to.px[y * g_to.w + x], scale_px(premul(argb), (uint32_t)(fminf(cover, 1) * 255 + 0.5f)));
 }
 void ui_ring(float x, float y, float r, float width, float part, uint32_t argb) {
     for (int py = (int)(y - r - 2); py <= (int)(y + r + 2); py++) for (int px = (int)(x - r - 2); px <= (int)(x + r + 2); px++) {
@@ -482,25 +498,21 @@ void ui_ring(float x, float y, float r, float width, float part, uint32_t argb) 
     }
 }
 void ui_button(int button, float x, float y, float size) {
-    static const uint32_t color[4] = { 0xff8cb4ffu, 0xffff7f80u, 0xffff9fe0u, 0xff70e0b0u };                              // cross, circle, square, triangle
+    if (button >= 0 && button < 4) { sign(button, x, y, size, 0xffffffffu); return; }
     const char *word = button_word(button);
     float w = ui_button_width(button, size), half = size / 2, cx = x + w / 2, cy = y + half;
     for (int py = (int)y - 1; py <= (int)(y + size) + 1; py++) for (int px = (int)x - 1; px <= (int)(x + w) + 1; px++) {
         float dx = (float)px + 0.5f - cx, dy = (float)py + 0.5f - cy;
         if (word) {
             float ex = fmaxf(fabsf(dx) - (w / 2 - size * 0.25f), 0), ey = fmaxf(fabsf(dy) - (half * 0.86f - size * 0.25f), 0), d = hypotf(ex, ey) - size * 0.25f;
-            dot(px, py, 0xffe8ecf4u, 0.5f - d);
+            dot(px, py, 0xffffffffu, 0.5f - d);
         } else if (button == UI_DPAD) {
             float a = fabsf(dx) / half, b = fabsf(dy) / half, d = fminf(fmaxf(a - 0.36f, b - 0.95f), fmaxf(a - 0.95f, b - 0.36f)) * half;
-            dot(px, py, 0xffe8ecf4u, 0.5f - d);
+            dot(px, py, 0xffffffffu, 0.5f - d);
         } else if (button == UI_LSTICK || button == UI_RSTICK) {
             float r = hypotf(dx, dy);
-            dot(px, py, 0xffe8ecf4u, 1.6f - fabsf(r - half * 0.92f));
-            dot(px, py, 0xffe8ecf4u, half * 0.68f - r + 0.5f);
-        } else {
-            float r = hypotf(dx, dy);
-            dot(px, py, 0xff20242eu, half - r + 0.5f);
-            if (button >= 0 && button < 4) dot(px, py, color[button], half * 0.13f + 0.5f - sign_shape(button, dx / half, dy / half) * half);
+            dot(px, py, 0xffffffffu, 1.6f - fabsf(r - half * 0.92f));
+            dot(px, py, 0xffffffffu, half * 0.68f - r + 0.5f);
         }
     }
     if (word) ui_text(x, y, w, size, word, size * 0.62f, 1, 0xff141c30u);
@@ -517,7 +529,7 @@ static void press_alert(int object, int index) {                           // wi
 // Where the game wants a name or the text of a sign, the console's keyboard comes up instead of Android's: by itself when the
 // pop-up appears, and again when its text is pressed. What was typed goes through the game's own rules for that text (how long,
 // capitals only), letter by letter as on Android.
-static struct { View *field, *seen; int alert; bool on, wanted, typed; } g_type;
+static struct { View *field, *seen; int alert; bool on, wanted, typed; char again[512]; int tries; } g_type;             // again: a text for a sign that was too long, to be made shorter
 static View *text_in(View *v) {                  // the text of a sign that is on the screen
     if (v->hidden || v->alpha < 0.05f) return NULL;
     if (v->many && !v->fixed && v->w > 8) return v;
@@ -578,14 +590,24 @@ void ui_typing(void) {
     jni_push_frame();
     if (open) {
         char title[64];
-        snprintf(title, sizeof title, "%s", alert && g_alert->title ? g_alert->title : "Sign text (close the keyboard when done)");
-        if (plat_keyboard_open(title, f->text, f->many ? 90 : room_for(f), f->many)) { g_type.field = f; g_type.alert = alert; g_type.on = true; }
+        const char *text = f->many && g_type.again[0] ? g_type.again : f->text;
+        const int were = letters_in(text ? text : "");
+        if (!g_type.again[0]) g_type.tries = 0;
+        snprintf(title, sizeof title, "%s", alert && g_alert->title ? g_alert->title : g_type.again[0] ? "TOO LONG: 3 lines of 12 letters" : "Sign: 3 lines of 12 letters. Close when done");
+        const bool there = plat_keyboard_open(title, text, f->many ? were > SIGN_MOST ? were : SIGN_MOST : room_for(f), f->many);
+        g_type.again[0] = 0;
+        if (there) { g_type.field = f; g_type.alert = alert; g_type.on = true; }
         else { pthread_mutex_lock(&g_m); view_unref(f); pthread_mutex_unlock(&g_m); }
     } else if (g_type.on) {
         char s[1024] = "";
         int r = plat_keyboard_done(s, sizeof s);
         if (r) {
             g_type.on = false;
+            char fits[sizeof s];
+            if (r > 0 && f == g_type.field && f->many) {
+                if (sign_text(s, fits, sizeof fits) || ++g_type.tries > 2) snprintf(s, sizeof s, "%s", fits);                        // the third time as much of it as there is room for
+                else { snprintf(g_type.again, sizeof g_type.again, "%.500s", s); g_type.wanted = true; r = 0; }                       // the keyboard comes back with it
+            }
             if (r > 0 && f == g_type.field) {
                 put_text(f, s);
                 g_type.typed = true;
@@ -604,6 +626,7 @@ void ui_typing(void) {
 }
 bool ui_typed(void) { bool t = g_type.typed; g_type.typed = false; return t; }
 
+bool ui_in_front(void) { return controls_screen_open() || __atomic_load_n(&g_alert, __ATOMIC_ACQUIRE); }
 bool ui_touch(int kind, float x, float y) {
     if (controls_screen_open()) { controls_screen_touch(kind, x, y); return true; }
     pthread_mutex_lock(&g_m);

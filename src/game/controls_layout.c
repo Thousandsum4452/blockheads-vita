@@ -1,5 +1,6 @@
 // The player's own layout: which stick or button does what. Kept as words, so that it can be read and changed on a PC too.
 #include "controls.h"
+#include "../core/keep.h"
 #include "../core/log.h"
 #include "../platform/platform.h"
 #include <stdio.h>
@@ -12,7 +13,7 @@ static const Layout g_default = {
                 [PAD_L] = ACT_ITEM_PREV, [PAD_R] = ACT_ITEM_NEXT, [PAD_START] = ACT_PAUSE, [PAD_SELECT] = ACT_ZOOM },
     .dir = { [DIR_LSTICK] = MOVE_WALK, [DIR_RSTICK] = MOVE_CAMERA, [DIR_DPAD] = MOVE_MARK },
     .arrows = ARROWS_AUTO, .hints = HINTS_ON, .loud = LOUD_LOUD, .picture = PICTURE_AUTO, .page = PAGE_HOLD, .heads = HEADS_HOLD, .touches = TOUCHES_ON,
-    .back = BACK_WALK, .speed = SPEED_MIDDLE, .draw = DRAW_GOLD, .rest = REST_ONE,
+    .back = BACK_WALK, .speed = SPEED_MIDDLE, .draw = DRAW_GOLD, .rest = REST_ONE, .see = SEE_ALL,
 };
 typedef struct { const char *key, *text; } Word;                          // in the file, on the screen
 static const Word g_buttons[PAD_BUTTONS] = { {"cross", "Cross"}, {"circle", "Circle"}, {"square", "Square"}, {"triangle", "Triangle"}, {"l", "L"}, {"r", "R"}, {"start", "Start"}, {"select", "Select"} };
@@ -24,6 +25,7 @@ static const Word g_back[BACK_COUNT] = { {"walking", "When he walks"}, {"atonce"
 static const Word g_draw[DRAW_COUNT] = { {"gold", "Gold slot only"}, {"all", "Every slot"} };
 static const Word g_rest[REST_COUNT] = { {"1", "After 1 minute"}, {"5", "After 5 minutes"}, {"never", "Never"} };
 static const Word g_hints[HINTS_COUNT] = { {"on", "On"}, {"off", "Off"} };
+static const Word g_see[SEE_COUNT] = { {"normal", "Normal"}, {"much", "A lot"}, {"background", "Background only"}, {"off", "Off"} };
 static const Word g_loud[LOUD_COUNT] = { {"normal", "Normal"}, {"loud", "Loud"}, {"louder", "Louder"} };
 static const Word g_picture[PICTURE_COUNT] = { {"auto", "Auto"}, {"sharp", "Sharpest"}, {"faster", "Faster"}, {"fastest", "Fastest"} };
 static const Word g_page[PAGE_COUNT] = { {"page", "Character page"}, {"nothing", "Nothing"} };
@@ -46,6 +48,8 @@ const char *layout_back_text(int b) { return g_back[b].text; }
 const char *layout_draw_text(int d) { return g_draw[d].text; }
 const char *layout_rest_text(int r) { return g_rest[r].text; }
 
+const char *layout_see_text(int s) { return g_see[s].text; }
+
 void layout_default(void) { g_layout = g_default; }
 
 static int find(const Word *w, int n, const char *key) { for (int i = 0; i < n; i++) if (!strcmp(w[i].key, key)) return i; return -1; }
@@ -64,6 +68,7 @@ void layout_load(void) {
         else if ((i = find(g_dirs, DIR_COUNT, key)) >= 0) set(&g_layout.dir[i], find(g_moves, MOVE_COUNT, val));
         else if (!strcmp(key, "arrows")) set(&g_layout.arrows, find(g_arrows, ARROWS_COUNT, val));
         else if (!strcmp(key, "hints")) set(&g_layout.hints, find(g_hints, HINTS_COUNT, val));
+        else if (!strcmp(key, "transparency")) set(&g_layout.see, find(g_see, SEE_COUNT, val));
         else if (!strcmp(key, "sound")) set(&g_layout.loud, find(g_loud, LOUD_COUNT, val));
         else if (!strcmp(key, "picture")) set(&g_layout.picture, find(g_picture, PICTURE_COUNT, val));
         else if (!strcmp(key, "holdinventory")) set(&g_layout.page, find(g_page, PAGE_COUNT, val));
@@ -78,23 +83,20 @@ void layout_load(void) {
     LOGI("controls", "the player's own layout: %s", memcmp(&g_layout, &g_default, sizeof g_layout) ? "changed" : "as delivered");
 }
 
-bool layout_save(void) {
-    char path[256], fresh[256];
+void layout_save(void) {
+    char path[256], t[2048];
+    size_t n = 0;
+#define SAY(...) do { int k_ = snprintf(t + n, sizeof t - n, __VA_ARGS__); n += k_ > 0 && (size_t)k_ < sizeof t - n ? (size_t)k_ : 0; } while (0)
     snprintf(path, sizeof path, "%s/controls.txt", plat_data_dir());
-    snprintf(fresh, sizeof fresh, "%s.new", path);
-    FILE *f = fopen(fresh, "wb");
-    if (!f) { LOGW("controls", "cannot write %s", fresh); return false; }
-    fprintf(f, "# Blockheads Vita controls. Easier to change in the game: pause menu, Controls. Delete this file to start over.\r\n");
-    for (int i = 0; i < DIR_COUNT; i++) fprintf(f, "%s=%s\r\n", g_dirs[i].key, g_moves[g_layout.dir[i]].key);
-    for (int i = 0; i < PAD_BUTTONS; i++) fprintf(f, "%s=%s\r\n", g_buttons[i].key, g_actions[g_layout.button[i]].key);
-    fprintf(f, "stickspeed=%d\r\ncameraback=%s\r\n", g_layout.speed, g_back[g_layout.back].key);
-    fprintf(f, "arrows=%s\r\nhints=%s\r\nsound=%s\r\n", g_arrows[g_layout.arrows].key, g_hints[g_layout.hints].key, g_loud[g_layout.loud].key);
-    fprintf(f, "picture=%s\r\n", g_picture[g_layout.picture].key);
-    fprintf(f, "holdinventory=%s\r\nswitchblockhead=%s\r\ntouchbuttons=%s\r\n", g_page[g_layout.page].key, g_heads[g_layout.heads].key, g_touches[g_layout.touches].key);
-    fprintf(f, "quickdraw=%s\r\npausewhenidle=%s\r\n", g_draw[g_layout.draw].key, g_rest[g_layout.rest].key);
-    bool ok = !ferror(f);
-    ok = fclose(f) == 0 && ok;                   // the old one stays until the new one is complete
-    if (ok) { remove(path); ok = rename(fresh, path) == 0; }
-    if (!ok) LOGW("controls", "the layout could not be saved");
-    return ok;
+    SAY("# Blockheads Vita controls. Easier to change in the game: pause menu, Controls. Delete this file to start over.\r\n");
+    for (int i = 0; i < DIR_COUNT; i++) SAY("%s=%s\r\n", g_dirs[i].key, g_moves[g_layout.dir[i]].key);
+    for (int i = 0; i < PAD_BUTTONS; i++) SAY("%s=%s\r\n", g_buttons[i].key, g_actions[g_layout.button[i]].key);
+    SAY("stickspeed=%d\r\ncameraback=%s\r\n", g_layout.speed, g_back[g_layout.back].key);
+    SAY("arrows=%s\r\nhints=%s\r\nsound=%s\r\n", g_arrows[g_layout.arrows].key, g_hints[g_layout.hints].key, g_loud[g_layout.loud].key);
+    SAY("picture=%s\r\n", g_picture[g_layout.picture].key);
+    SAY("holdinventory=%s\r\nswitchblockhead=%s\r\ntouchbuttons=%s\r\n", g_page[g_layout.page].key, g_heads[g_layout.heads].key, g_touches[g_layout.touches].key);
+    SAY("transparency=%s\r\n", g_see[g_layout.see].key);
+    SAY("quickdraw=%s\r\npausewhenidle=%s\r\n", g_draw[g_layout.draw].key, g_rest[g_layout.rest].key);
+#undef SAY
+    keep_text(path, t);
 }

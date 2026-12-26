@@ -9,7 +9,7 @@ int picture_step(Picture *p, bool in_world, float fps, float aim, float work, fl
     if (chip <= 0) return p->step;
     // Late, and it is the chip that is late: when the processor needs as long, fewer pixels change nothing. The smallest size loses
     // lines, so it is only for when it is really slow.
-    const bool late = p->step == 0 ? fps < 50 && chip > 17 : p->step == 1 && fps < 36 && chip > 26;
+    const bool late = p->step == 0 ? fps < 55 && chip > 17 : p->step == 1 && fps < 36 && chip > 26;
     p->late = late && chip > work + 2 ? p->late + 1 : 0;
     if (p->late >= 3) {
         if (p->went && p->calls - p->went < 40) p->hold = p->hold ? p->hold * 2 : 60;             // it had just become sharper: that was too early

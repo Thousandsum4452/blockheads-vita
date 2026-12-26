@@ -4,11 +4,11 @@
 //
 // The ground, what stands on it and its lamps belong to the 24 or so blocks of the world that are ready to be drawn (DrawBlock),
 // each with some 40 arrays. An array gets a buffer in graphics memory and is drawn from that. How a change is noticed:
-//   - the game writes these arrays in seven functions of its own; after each of them (src/game/faster.c) the arrays of that
-//     block are compared again, by a sum over all their bytes, before they are drawn; those with moving water in them are known
-//     to be different, and nothing is compared;
+//   - the game writes these arrays in seven functions of its own; after each of them (src/game/ground.c) what it writes is
+//     compared again, by a sum over all its bytes, before it is drawn; large ones are simply sent again, which is quicker, and those
+//     with moving water in them are known to be different;
 //   - with every draw eight numbers spread over the array are compared, and that the block still has it;
-//   - every four seconds or so all of it is, in case something else wrote there.
+//   - every four seconds or so all of it is, a part with every picture, in case something else wrote there.
 // An array that changed gets a new buffer at once, unless it does so with nearly every picture: then it is sent as before, like
 // everything else (people, animals, buttons, text).
 #include "still.h"
@@ -21,6 +21,9 @@
 void glBindBuffer(unsigned, unsigned); void glBufferData(unsigned, long, const void *, unsigned); void glDeleteBuffers(int, const unsigned *); void glGenBuffers(int, unsigned *);
 void glDisableVertexAttribArray(unsigned); void glEnableVertexAttribArray(unsigned); void glVertexAttribPointer(unsigned, int, unsigned, unsigned char, int, const void *);
 void glDrawArrays(unsigned, int, int); void glDrawElements(unsigned, int, unsigned, const void *); void glDrawRangeElements(unsigned, unsigned, unsigned, int, unsigned, const void *);
+#define GQ_NAMES
+#include "queue.h"                               // from here on these names write the calls down
+static bool g_must_wait;                         // something of this draw could not be copied: wait until it is done
 
 enum { ARRAY = 0x8892, ELEMENT = 0x8893, STATIC_DRAW = 0x88E4, U16 = 0x1403 };
 #define NATTR 16
@@ -29,6 +32,8 @@ enum { ARRAY = 0x8892, ELEMENT = 0x8893, STATIC_DRAW = 0x88E4, U16 = 0x1403 };
 #define MOST (9u << 20)                          // all buffers together; the pictures leave about 20 MB of the video memory
 #define PATIENCE 3                               // pictures without a change before a buffer is made, of a piece nobody tells us about
 #define AGAIN 240                                // pictures between looking at a piece that nobody said has changed
+#define PART (64u << 10)                         // of a large piece so much is looked at in one picture: a megabyte takes 11 ms
+#define LARGE (2 * PART)                         // copying it is quicker than finding out whether it is different
 #define OFTEN 3                                  // changes that follow one another within so many pictures: no buffer for now
 
 typedef struct { int n, stride, step; unsigned type, buffer; unsigned char norm; bool on; const char *p; } Attr;       // step: bytes from one corner to the next
@@ -36,11 +41,11 @@ static Attr g_want[NATTR], g_have[NATTR];        // what the game asked for; wha
 static unsigned g_array, g_element;              // the game's bound buffers
 static unsigned g_reads = 0xffff;                // the arrays the shader in use reads
 void still_reads(unsigned a) { g_reads = a; }
-unsigned still_reading(void);                    // for the bench
 unsigned still_reading(void) { return g_reads; }
 bool still_from_memory(void);
 const char *still_last(void);
 static char g_last[200];
+static bool g_verbose;                           // the bench wants to know which array each draw took (BH_PIXEL)
 const char *still_last(void) { return g_last; }
 static bool g_from_memory;                       // the last draw: some of it was not in a buffer of ours
 bool still_from_memory(void) { return g_from_memory; }
@@ -50,6 +55,8 @@ typedef struct Piece {
     uint32_t bytes, sum;                         // of the largest use so far
     unsigned buffer;                             // 0: not kept (yet)
     uint32_t used, looked, wait_until, differed; // pictures; differed: the last one with a change
+    uint32_t at, run;                            // the look at a large piece: how far it is, and the sum so far
+    uint32_t full;                               // indices: the last picture that needed all of it
     uint16_t calm;                               // pictures without a change
     bool changed, index, sure, summed;           // sure: it is different, no need to compare; summed: sum belongs to what the buffer holds
     const char *const *owner;                    // where the block of the world keeps this address
@@ -61,7 +68,10 @@ typedef struct Piece {
 static Piece g_piece[NPIECE];
 static uint32_t g_now = 1, g_total;              // pictures; bytes in buffers
 static int g_count, g_verify = -1;
-static uint64_t g_sent, g_saved;
+static uint64_t g_sent, g_saved, g_sent_before;
+static unsigned g_most, g_no_room;             // the fullest the table has been; pieces it had no room for
+uint64_t still_all_sent(void);
+uint64_t still_all_sent(void) { return g_sent_before + g_sent; }           // bench: since the start
 void bench_watch(const void *p, unsigned n) __attribute__((weak));        // BH_STILL=2: who changes a piece that has a buffer?
 void bench_unwatch(const void *p, unsigned n) __attribute__((weak));
 
@@ -79,13 +89,15 @@ static uint32_t sum_of(const char *p, uint32_t n) {                      // the 
     return s ^ s >> 16;
 }
 uint32_t still_sum(const char *p, uint32_t n) { return sum_of(p, n); }
+static uint32_t next_part(uint32_t s, const char *p, uint32_t at, uint32_t n) { return s * 31 + sum_of(p + at, n - at < PART ? n - at : PART); }
+static uint32_t sum_all(const char *p, uint32_t n) { uint32_t s = 1; for (uint32_t at = 0; at < n; at += PART) s = next_part(s, p, at, n); return s; }
 unsigned still_now(void) { return g_now; }
 static Piece *slot_of(const char *p, bool make) {
     uint32_t h = ((uint32_t)(uintptr_t)p >> 2) * 2654435761u >> 21;      // 11 bits
     for (int k = 0; k < NPIECE; k++) {
         Piece *e = &g_piece[(h + (uint32_t)k) & (NPIECE - 1)];
         if (e->p == p) return e;
-        if (!e->p) return make && g_count < NPIECE * 3 / 4 ? e : NULL;
+        if (!e->p) { if (make && g_count >= NPIECE * 3 / 4) g_no_room++; return make && g_count < NPIECE * 3 / 4 ? e : NULL; }
     }
     return NULL;
 }
@@ -99,16 +111,29 @@ static void drop_buffer(Piece *e) {
     free(e->tops); e->tops = NULL;
     free(e->copy); e->copy = NULL;
 }
-static void sweep(void) {                        // pieces not drawn for ten seconds go; the table is made anew, as it has chains
+// Every 256 pictures. Buffers of pieces not drawn for ten seconds go. What is known about such a piece stays as long as its block has it:
+// the game does not write an array again only because the block comes back into view, and nobody would tell us about it a second time.
+// (It was forgotten once: a megabyte was sent with every picture after ten seconds at the other end of the house.) Pieces their block has
+// let go of leave the table, which is made anew then, as it has chains.
+static void sweep(void) {
     static Piece keep[NPIECE];
     int n = 0;
-    for (int i = 0; i < NPIECE; i++) if (g_piece[i].p) { if (g_now - g_piece[i].used > 600) drop_buffer(&g_piece[i]); else keep[n++] = g_piece[i]; }
+    for (int i = 0; i < NPIECE; i++) {
+        Piece *e = &g_piece[i];
+        if (!e->p) continue;
+        const bool unused = g_now - e->used > 600, gone = e->owner ? *e->owner != e->p : unused;
+        if (unused || gone) drop_buffer(e);
+        if (!gone) keep[n++] = *e;
+    }
     memset(g_piece, 0, sizeof g_piece);
     g_count = 0;
     for (int i = 0; i < n; i++) { Piece *e = slot_of(keep[i].p, true); if (e) { *e = keep[i]; g_count++; } else drop_buffer(&keep[i]); }
 }
 static uint32_t sample(const Piece *e, int k) { return *(const uint32_t *)(const void *)(e->p + ((e->bytes - 4) / 7 * (uint32_t)k & ~3u)); }
+static bool g_reach;
+static bool reach(const char *p, uint32_t bytes);
 static void make_buffer(Piece *e) {
+    if (g_reach && !reach(e->p, e->bytes)) { printf("  making a buffer: block + %#x, owner %p has %p now, used %u, differed %u, calm %d\n", e->offset, (const void *)e->owner, e->owner ? (const void *)*e->owner : NULL, e->used, e->differed, e->calm); return; }
     if (!e->buffer && g_total + e->bytes > MOST) { e->wait_until = g_now + 60; return; }
     for (int k = 0; k < 8; k++) e->sample[k] = sample(e, k);
     if (e->buffer) { g_total -= e->bytes; free(e->copy); e->copy = NULL; }                   // the same buffer with new contents
@@ -134,7 +159,7 @@ static Piece *look(const char *p, uint32_t bytes, bool index) {
     if (bytes < SMALL || (uintptr_t)p & 3) return NULL;
     Piece *e = slot_of(p, index && bytes >= 4096);                        // the list of corners all squares share is the one large list there is
     if (!e || (!e->p && !index)) return NULL;
-    if (!e->p) { *e = (Piece){ .p = p, .bytes = bytes, .sum = sum_of(p, bytes), .summed = true, .used = g_now, .looked = g_now, .index = true }; g_count++; return NULL; }
+    if (!e->p) { *e = (Piece){ .p = p, .bytes = bytes, .sum = sum_all(p, bytes), .summed = true, .used = g_now, .looked = g_now, .index = true }; g_count++; return NULL; }
     if (e->owner && *e->owner != p) { drop_buffer(e); e->owner = NULL; }  // the block has let go of it; this is something else by now
     if (!e->owner && !e->index) return NULL;
     bool first = e->used != g_now;
@@ -143,15 +168,28 @@ static Piece *look(const char *p, uint32_t bytes, bool index) {
         drop_buffer(e);
         e->bytes = bytes; e->index = index; e->changed = e->sure = true;
     }
-    if (bytes < e->bytes && first && (e->changed || e->sure)) {           // made anew with less in it: what comes after that may not even be memory any more
+    if (bytes == e->bytes) e->full = g_now;
+    // Made anew with less in it: what comes after that may not even be memory any more. (Not the list all squares share: each picture has draws
+    // that need a little of it and one that needs all, and it never came to rest.)
+    if (bytes < e->bytes && first && (e->changed || e->sure) && (!e->index || g_now - e->full > 1)) {
         if (e->buffer) g_total -= e->bytes - bytes;
         e->bytes = bytes; e->changed = e->sure = true;
     }
     if (e->buffer && !e->changed) for (int k = 0; k < 8 && !e->changed; k++) e->changed = sample(e, k) != e->sample[k];
+    if (e->changed) e->at = 0;
+    if (e->changed && e->bytes > LARGE) e->sure = true;
     if (e->buffer && !e->changed && g_now - e->looked < AGAIN) return e;
+    if (e->buffer && !e->changed && !e->sure && e->bytes > LARGE) {       // time to look at it once more, a part with every picture
+        if (!first) return e;
+        e->run = next_part(e->at ? e->run : 1, p, e->at, e->bytes);
+        if ((e->at += PART) < e->bytes) return e;
+        e->at = 0;
+        if (!e->summed || e->run == e->sum) { e->summed = true; e->sum = e->run; e->looked = g_now - (((uint32_t)(uintptr_t)p >> 6) & 63); return e; }
+        e->changed = e->sure = true;             // somebody else wrote there
+    }
     if (!e->buffer && (!first || (int32_t)(e->wait_until - g_now) > 0)) { if (e->sure) e->differed = g_now; return NULL; }
     bool same = !e->sure && !e->changed && !e->summed;                    // nobody said a thing, and there is no sum yet: make one now
-    uint32_t s = e->sure ? 0 : sum_of(p, e->bytes);
+    uint32_t s = e->sure ? 0 : sum_all(p, e->bytes);
     same = same || (!e->sure && e->summed && s == e->sum);
     e->summed = !e->sure; e->sum = s;
     e->changed = e->sure = false;
@@ -187,11 +225,11 @@ static uint32_t g_tell_at, g_tell_over;
 static void *g_caller;                           // the stack at the draw
 static void told_all(const char *what, const char *p, uint32_t bytes) {
     static int times;
-    if (g_tell_over ? bytes < g_tell_over || times++ > 9 : !g_tell_at || g_now != g_tell_at || bytes < 2048) return;
+    if (g_tell_over ? bytes < g_tell_over || times++ > 9 : !g_tell_at || g_now != g_tell_at) return;
     Piece *e = slot_of(p, false);
-    char who[200] = "";
+    char who[400] = "";
     if (bench_who_draws) bench_who_draws(g_caller, who, sizeof who);
-    printf("SENT %6u %s %p owner %d off %#x calm %d differed %d wait %d %s\n", bytes, what, (const void *)p, e && e->p && e->owner, e && e->p ? e->offset : 0, e && e->p ? e->calm : 0, e && e->p ? (int)(g_now - e->differed) : 0, e && e->p ? (int32_t)(e->wait_until - g_now) : 0, who);
+    printf("%s %6u %s %p owner %d off %#x calm %d differed %d wait %d %s\n", *what == 'K' ? "HELD" : "SENT", bytes, what, (const void *)p, e && e->p && e->owner, e && e->p ? e->offset : 0, e && e->p ? e->calm : 0, e && e->p ? (int)(g_now - e->differed) : 0, e && e->p ? (int32_t)(e->wait_until - g_now) : 0, who);
 
 }
 static inline void told(const char *what, const char *p, uint32_t bytes) { if (__builtin_expect(g_tell_at | g_tell_over, 0)) told_all(what, p, bytes); }
@@ -207,6 +245,23 @@ void still_corners(void) {                       // bench: the first four corner
     }
 }
 const char *still_who(void) { static char who[400]; who[0] = 0; if (bench_who_draws) bench_who_draws(g_caller, who, sizeof who); return who; }
+// Bench, BH_REACH=1: is an array as long as the draw needs it?
+size_t malloc_usable_size(void *);
+static bool reach(const char *p, uint32_t bytes) {
+    static int said;
+    extern int pipe(int *); extern int write(int, const void *, size_t), read(int, void *, size_t);
+    static int ends[2];
+    if (!ends[1]) pipe(ends);
+    for (uintptr_t a = (uintptr_t)p; a < (uintptr_t)p + bytes; a = (a | 4095) + 1) { char c; if (write(ends[1], (void *)a, 1) == 1) { read(ends[0], &c, 1); continue; }
+        if (said++ < 20) { printf("REACH: picture %u: %u bytes of %p, no memory from %#x on, %s\n", (unsigned)g_now, (unsigned)bytes, (const void *)p, (unsigned)a, still_who()); for (int i = 0; i < 8; i++) if (g_want[i].on) printf("  array %d: %d of %#x, stride %d, %p, buffer %u, read %d\n", i, g_want[i].n, g_want[i].type, g_want[i].stride, (const void *)g_want[i].p, g_want[i].buffer, g_reads >> i & 1); }
+        return false; }
+    const Piece *e = slot_of(p, false);
+    if ((uintptr_t)p & 7 || !e || !e->p || !e->owner) return true;                            // only the arrays of the world's blocks
+    const size_t has = malloc_usable_size((void *)(uintptr_t)p);
+    if (has < 64u << 20 && has + 16 >= bytes) return true;
+    if (said++ < 20) { printf("REACH: picture %u: %u bytes of %p, which has %zu; block + %#x %s\n", (unsigned)g_now, (unsigned)bytes, (const void *)p, has, e && e->owner ? e->offset : 0, still_who()); }
+    return false;
+}
 // All arrays the shader reads, for a draw of "points" corners.
 static void arrays(uint32_t points) {
     unsigned todo = g_ready & g_reads;
@@ -221,15 +276,18 @@ static void arrays(uint32_t points) {
         for (unsigned m = todo & (todo - 1); m; m &= m - 1) { const Attr *b = &g_want[__builtin_ctz(m)]; if (!b->buffer && b->step == step && b->p < lo && b->p > a->p - step) lo = b->p; }
         const uint32_t bytes = points * (uint32_t)step;
         const Piece *e = bytes < SMALL ? NULL : look(lo, bytes, false);
-        if (plat_is_bench()) snprintf(g_last, sizeof g_last, "%s, block + %#x, %u bytes, step %d, first corner %.3f %.3f %.3f", e ? "our buffer" : "memory", e ? e->offset : 0, bytes, step, (double)((const float *)(const void *)lo)[0], (double)((const float *)(const void *)lo)[1], (double)((const float *)(const void *)lo)[2]);
-        if (e) { g_saved += bytes; if (g_verify > 0) check(e, bytes); } else { g_sent += bytes; g_from_memory = true; told("array", lo, bytes); }
+        if (g_verbose) snprintf(g_last, sizeof g_last, "%s, block + %#x, %u bytes, step %d, first corner %.3f %.3f %.3f", e ? "our buffer" : "memory", e ? e->offset : 0, bytes, step, (double)((const float *)(const void *)lo)[0], (double)((const float *)(const void *)lo)[1], (double)((const float *)(const void *)lo)[2]);
+        if (e) { g_saved += bytes; if (g_verify > 0) check(e, bytes); told("KEPT", lo, bytes); } else { g_sent += bytes; g_from_memory = true; told("array", lo, bytes); }
+        if (g_reach && !e) reach(lo, bytes);
+        const char *copy = e ? NULL : gq_keep(lo, bytes);
+        if (!e && !copy) { copy = lo; g_must_wait = true; }
         for (unsigned m = todo; m; m &= m - 1) {
             const int k = __builtin_ctz(m);
             const Attr *b = &g_want[k];
             if (b->buffer || b->step != step || (uintptr_t)(b->p - lo) >= (uintptr_t)step) continue;
             todo &= ~(1u << k);
-            if (!e) { tell(k, b); continue; }
             Attr c = *b;
+            if (!e) { c.p = copy + (b->p - lo); tell(k, &c); continue; }
             c.buffer = e->buffer; c.p = (const char *)(uintptr_t)(b->p - lo); c.stride = step;
             tell(k, &c);
         }
@@ -243,6 +301,11 @@ void still_pointer(unsigned i, int n, unsigned type, unsigned char norm, int str
     a->step = stride ? stride : n * (type == 0x1406 ? 4 : type == U16 || type == 0x1402 ? 2 : 1);
     if (a->on && n) g_ready |= 1u << i; else g_ready &= ~(1u << i);
 }
+bool still_given(unsigned i, StillArray *a) {
+    const Attr *w = &g_want[i & 15];
+    *a = (StillArray){ w->n, w->stride, w->step, w->type, w->norm, w->buffer, w->p };
+    return w->on;
+}
 void still_array(unsigned i, bool on) {
     if (i >= NATTR) return;
     g_want[i].on = on;
@@ -254,14 +317,14 @@ void still_bound(unsigned array, unsigned element) { g_array = array; g_element 
 void still_forget(void) { memset(g_have, 0, sizeof g_have); }
 static void told_draw(int count) {               // bench: BH_SENT=PICTURE also lists its draws
     if (!g_tell_at || g_now != g_tell_at || !bench_who_draws) return;
-    char who[200] = "";
+    char who[400] = "";
     bench_who_draws(g_caller, who, sizeof who);
     printf("DRAW %d %s\n", count, who);
 }
 static bool g_time;                              // this picture is timed: one in 16, as asking for the time costs some itself
 static uint32_t g_timed_us, g_timed_draws, g_timed;
 static uint64_t now_us(void) { return g_time ? plat_us() : 0; }
-static void drawn(uint64_t since) { if (g_time) { g_timed_us += (uint32_t)(plat_us() - since); g_timed_draws++; } }
+static void drawn(uint64_t since) { if (g_must_wait) { gq_wait(); g_must_wait = false; } if (g_time) { g_timed_us += (uint32_t)(plat_us() - since); g_timed_draws++; } }
 static unsigned long g_draws;
 unsigned long still_all_draws(void) { return g_draws; }
 float still_draws(unsigned *draws) {
@@ -292,6 +355,7 @@ void still_draw_elements(unsigned mode, int count, unsigned type, const void *id
         for (unsigned m = g_ready & g_reads; m; m &= m - 1) tell(__builtin_ctz(m), &g_want[__builtin_ctz(m)]);
         glBindBuffer(ARRAY, g_array);
         glDrawElements(mode, count, type, idx);
+        g_must_wait = true;                      // nobody knows how much of the game's memory it needs
         drawn(t);
         return;
     }
@@ -303,15 +367,23 @@ void still_draw_elements(unsigned mode, int count, unsigned type, const void *id
         for (int i = count - count % 6; i < count; i++) if (x[i] > top) top = x[i];
         g_saved += (uint32_t)count * 2;
         if (g_verify > 0) check(e, (uint32_t)count * 2);
+        told("KEPT index", idx, (uint32_t)count * 2);
     } else { top = highest(x, count); g_sent += (uint32_t)count * 2; told("index", idx, (uint32_t)count * 2); }
     arrays(top + 1);                             // may make buffers, so the index buffer is bound after it
     glBindBuffer(ELEMENT, e ? e->buffer : 0);
     glBindBuffer(ARRAY, g_array);
-    glDrawRangeElements(mode, 0, top, count, type, e ? NULL : idx);
+    const void *list = e ? NULL : gq_keep(idx, (uint32_t)count * 2);
+    if (!e && !list) { list = idx; g_must_wait = true; }
+    glDrawRangeElements(mode, 0, top, count, type, list);
     if (e) glBindBuffer(ELEMENT, 0);
     drawn(t);
 }
+void still_table(unsigned *now, unsigned *most, unsigned *no_room);
+void still_table(unsigned *now, unsigned *most, unsigned *no_room) { *now = (unsigned)g_count; *most = g_most; *no_room = g_no_room; }
 void still_picture(void) {
+    if ((unsigned)g_count > g_most) g_most = (unsigned)g_count;
+    if (g_verify < 0) g_reach = plat_is_bench() && getenv("BH_REACH");
+    if (g_verify < 0) g_verbose = plat_is_bench() && getenv("BH_PIXEL");
     if (g_verify < 0) g_verify = plat_is_bench() && getenv("BH_STILL") ? atoi(getenv("BH_STILL")) : 0;
     if (!g_tell_at && !g_tell_over && plat_is_bench() && getenv("BH_SENT")) { int v = atoi(getenv("BH_SENT")); if (v > 0) g_tell_at = (uint32_t)v; else g_tell_over = (uint32_t)-v << 10; }
     g_now++;
@@ -330,12 +402,9 @@ static void changed(const char *block, unsigned offset, bool sure) {
     e->sure = e->sure || sure;
 }
 void still_changed_array(const char *block, unsigned offset) { changed(block, offset, true); }
-// Offsets of the arrays in a DrawBlock: the ground in all its layers, then what stands on it.
-void still_changed(const char *block, bool ground) {
-    static const uint16_t rest[] = { 0x190, 0x1b0, 0x1c4, 0x1d0, 0x1dc };     // not 0x1a4: flames and doors change that one while they are drawn
-    int n = ground ? (0xbc - 8) / 4 : (int)(sizeof rest / sizeof rest[0]);
-    for (int i = 0; i < n; i++) changed(block, ground ? 8 + (unsigned)i * 4 : rest[i], false);
-}
+void still_maybe_changed_array(const char *block, unsigned offset) { changed(block, offset, false); }
+// The arrays in a DrawBlock begin with the ground in all its layers.
+void still_changed(const char *block) { for (unsigned o = 8; o < 0xbc; o += 4) changed(block, o, false); }
 void still_check_block(const char *block, const char *when) {              // bench: has an array changed that nobody told us about?
     static int said;
     if (g_verify < 1) return;
@@ -348,6 +417,7 @@ void still_nothing(void) { for (int i = 0; i < NPIECE; i++) if (g_piece[i].p) dr
 StillUse still_use(void) {
     StillUse u = { 0, g_total >> 10, (unsigned)(g_sent >> 10), (unsigned)(g_saved >> 10) };
     for (int i = 0; i < NPIECE; i++) if (g_piece[i].buffer) u.pieces++;
+    g_sent_before += g_sent;
     g_sent = g_saved = 0;
     return u;
 }

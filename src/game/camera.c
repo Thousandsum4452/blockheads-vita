@@ -42,11 +42,15 @@ static void show_window(void *world, void *cmd, uint32_t x, uint32_t y, uint32_t
     const float *window = AT(const float *, world, World_windowInfo), zoom = (float)AT(double, world, World_pinchScale), tall = float_from(h);
     float *goal = &AT(float, world, World_translationGoal);
     LOGD("camera", "a window of %.0f x %.0f in the middle of %.2f,%.2f, zoom %.2f; the game goes to %.2f,%.2f", (double)float_from(w), (double)tall, (double)float_from(x), (double)float_from(y), (double)zoom, (double)goal[0], (double)goal[1]);
-    if (!window || !(zoom > 0.1f) || YES(AT(void *, world, World_uiManager), "mapDisplayed") || (tall <= 310 && tall + 40 / zoom < window[1])) return;
-    goal[1] = float_from(y) + (tall > 310 ? 0.72f : tall < 280 ? 1.2f : 0) * zoom;                 // a workbench's window and that of an ownership sign are drawn that much higher than their "middle"
+    if (!window || !(zoom > 0.1f) || YES(AT(void *, world, World_uiManager), "mapDisplayed")) return;
+    const bool fits = tall <= 310 && tall + 40 / zoom < window[1];         // as high as the screen or not: then the game's own height is right
+    if (!AT(char, world, World_translatingToGoal)) { goal[0] = AT(float, world, World_accurateTranslation); goal[1] = (&AT(float, world, World_accurateTranslation))[1]; }
+    if (!fits) goal[1] = float_from(y) + (tall > 310 ? 0.72f : tall < 280 ? 1.2f : 0) * zoom;                 // a workbench's window and that of an ownership sign are drawn that much higher than their "middle"
     // And clear of what is at the sides of the screen: pause and crystals on the one, the items on the other.
     const float aside = (float_from(x) - goal[0]) * 40 / zoom, most = window[0] / 2 - float_from(w) / 2 - 84;               // points; 40 to a block
-    if (most > 0 && fabsf(aside) > most && fabsf(aside) < window[0]) goal[0] = float_from(x) - (aside > 0 ? most : -most) * zoom / 40;
+    const bool beside = most > 0 && fabsf(aside) > most && fabsf(aside) < window[0];
+    if (beside) goal[0] = float_from(x) - (aside > 0 ? most : -most) * zoom / 40;
+    if (fits && !beside) return;
     AT(char, world, World_translatingToGoal) = 1;
     AT(char, world, World_followingBlockhead) = 0;
 }
@@ -77,6 +81,13 @@ static void page(void *self, void *cmd, uint32_t dt, uint32_t x, uint32_t y, uin
 }
 // Where the view goes when it follows him. A small window over his head (asleep, crafting, full baskets) went off the screen at the top with the
 // camera close; now the view goes up as far as that takes, and he stays in the picture.
+// And they stay below what the tutorial says at the top of the screen, one line or two.
+static bool hint_on_top(void) {
+    static void *manager;
+    static const int *text;
+    if (!text) { text = objc_field("TipManager", "tutorialTipText"); manager = text ? SEND(objc_class("TipManager"), "instance") : NULL; }
+    return manager && AT(void *, manager, text) != NULL;
+}
 static void (*g_follow)(float *, void *, void *);
 static void follow(float *at, void *head, void *cmd) {                    // -[Blockhead cameraPos]
     g_follow(at, head, cmd);
@@ -84,7 +95,7 @@ static void follow(float *at, void *head, void *cmd) {                    // -[B
     const float *window = world ? AT(const float *, world, World_windowInfo) : NULL, zoom = world ? (float)AT(double, world, World_pinchScale) : 0;
     float top;
     if (!window || !(zoom > 0.1f && zoom < 6) || !focus_window_top(AT(void *, world, World_uiManager), zoom, at[0], &top)) return;
-    const float half = window[1] / 2, up = top - (at[1] + (half - 8) * zoom / 40), most = (half - 60) * zoom / 40;         // points; 40 to a block
+    const float half = window[1] / 2, up = top - (at[1] + (half - (hint_on_top() ? 42 : 8)) * zoom / 40), most = (half - 60) * zoom / 40;         // points; 40 to a block
     if (up > 0) at[1] += fminf(up, most);
 }
 

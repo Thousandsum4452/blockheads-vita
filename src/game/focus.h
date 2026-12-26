@@ -14,3 +14,5 @@ bool focus_draw(void);                           // false: what could be selecte
 bool focus_window_size(void *ui, float zoom, const float at[2], uint32_t size[2]);                     // of the open window with its middle there (floats, as bits)
 bool focus_window_top(void *ui, float zoom, float x, float *top);           // how high (in blocks) the small windows over a head or a bench reach; false: there are none
 void focus_watch(void);                          // at every tick, before all others
+void focus_hide(const Scene *s);                 // closes what is open, as a tap beside it does: whoever stood at a chest lets go of it
+bool focus_window_again(const Scene *s);          // the view goes to the open window once more; false: there is none that stands in the world
