@@ -121,6 +121,19 @@ static void doors_inside(void) {
     for (int i = 0; i < 2; i++) { const uint32_t w = LESS; plat_code_write((void *)(b + at[i]), &w, 4); plat_flush_code((void *)(b + at[i]), 4); }
 }
 
+// The big map is made of small pictures from the memory card, one for each 32 x 32 squares. -[MapUI render:...] reads up to 16 of them in one picture, from the
+// middle to both sides, 10 ms each on a Vita: a log of 27 December 2026 had two stops of 0.2 s in a row each time the map opened. Now it reads two in a
+// picture; the map is complete half a second later.
+static void map_in_turn(void) {
+    enum { SIXTEEN = 0xe3500010, TWO = 0xe3500002 };                        // cmp r0, #16 and #2: how many it has read in this picture
+    static const uint32_t at[2] = { 0x9c9d04, 0x9ca01c };
+    const uintptr_t b = base_of("libApplication.so");
+    if (!b) return;
+    if (*(const uint32_t *)(b + at[0]) != SIXTEEN || *(const uint32_t *)(b + at[1]) != SIXTEEN) { LOGW("patch", "the map: not the code expected; left alone"); return; }
+    if (plat_is_bench() && getenv("BH_OLD_MAP")) return;
+    for (int i = 0; i < 2; i++) { const uint32_t w = TWO; plat_code_write((void *)(b + at[i]), &w, 4); plat_flush_code((void *)(b + at[i]), 4); }
+}
+
 // Where he is told to put something there is a box with a picture of it until he is there. The box for a rail lay flat on the ground, a quarter turn from
 // all others: seen from the side it was a line, and from above it was empty, because its picture shows its back. Now it stands up like the others.
 static void rail_box(void) {
@@ -208,6 +221,7 @@ void patches_apply(void) {
     g_sel = (void *(*)(const char *))so_symbol_any("sel_registerName");
     doors_inside();
     rail_box();
+    map_in_turn();
     replace("libApplication.so", "checkGDPR", 0xcb4174, 0xe92d4c70u, (void *)check_consent);
     replace("libCoreGraphics.so", "missing fonts", 0xa5dc0, 0xe92d4800u, (void *)font_by_name);
     replace("libOpenAL.so", "copying sounds", 0xa51c, 0xe92d4800u, (void *)copy_samples);

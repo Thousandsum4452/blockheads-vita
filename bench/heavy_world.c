@@ -173,7 +173,38 @@ static void break_tick(unsigned long picture, void *controller) {
     else { fill(x, y, 1);  clear(x, y); }
     if ((n[0] + n[1] + n[2] + n[3]) % 50 == 0) printf("BREAK: %u blocks away, %u back walls away, %u blocks put, %u stones put and broken\n", n[0], n[1], n[2], n[3]);
 }
+// BH_SHAFT="PICTURE:DEPTH:WIDTH:TORCH": a shaft straight down beside him, one row every 20 pictures, a torch every so many rows; says how much of the
+// processor each square needs, and the whole picture in which it goes.
+static void shaft_tick(unsigned long picture, void *controller) {
+    static unsigned from, deep, wide = 1, torch;
+    static struct timespec before;
+    if (from && from != ~0u && picture > from && (picture - from) % 20 == 1 && (picture - from) / 20 < deep) {
+        struct timespec n;
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &n);
+        printf("SHAFT %lu picture: %.1f ms\n", (picture - from) / 20 + 1, (double)(n.tv_sec - before.tv_sec) * 1e3 + (double)(n.tv_nsec - before.tv_nsec) / 1e6);
+    }
+    if (!deep && (!getenv("BH_SHAFT") || sscanf(getenv("BH_SHAFT"), "%u:%u:%u:%u", &from, &deep, &wide, &torch) < 2)) { deep = 1; from = ~0u; }
+    if (picture < from || (picture - from) % 20 || (picture - from) / 20 >= deep || !controller) return;
+    g_send = (void *(*)(void *, void *, ...))so_symbol_any("objc_msgSend"); g_send_pos = (void (*)(Pos *, void *, void *))so_symbol_any("objc_msgSend_stret");
+    g_sel = (void *(*)(const char *))so_symbol_any("sel_registerName"); g_tile = (void *(*)(int, int, void *, void *))so_symbol_any("_Z19tileAtWorldPositioniiP9MacroTileP5World");
+    g_world = field(field(controller, "EvolutionViewController.gameView"), "GameView.world");
+    if (!g_world) return;
+    g_wide = *(int *)((char *)g_world + iv("World.worldWidthMacro")) * 32;
+    static Pos at;
+    if (picture == from) g_send_pos(&at, g_world, SEL("activeBlockheadPos"));
+    struct timespec c0, c1;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c0);
+    before = c0;
+    g_dyn = field(g_world, "World.dynamicWorld");
+    const int k = (int)((picture - from) / 20);
+    for (unsigned i = 0; i < wide; i++) clear(at.x + 3 + (int)i, at.y - 1 - k);
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c1);
+    if (k == 2 && getenv("BH_GEM")) for (int i = 0; i < 3; i++) { uint8_t *t = tile(at.x + 5 + i, at.y - 2 - i * 3); if (t) t[11] = (uint8_t)(52 + i * 2); }                       // gems that wake up when light reaches them
+    if (torch && k % (int)torch == (int)torch - 1 && tile(at.x + 3, at.y - 1 - k)) SEND(g_dyn, "addTorchAtPos:ofType:dataA:dataB:saveDict:placedByClient:", ((Pos){ wrapx(at.x + 3), at.y - 1 - k }), 17, 0, 0, NULL, NULL);
+    printf("SHAFT %d deep: %.1f ms\n", k + 1, (double)(c1.tv_sec - c0.tv_sec) * 1e3 + (double)(c1.tv_nsec - c0.tv_nsec) / 1e6);
+}
 void heavy_tick(unsigned long picture, void *controller) {
+    shaft_tick(picture, controller);
     tutorial_tick(picture, controller);
     break_tick(picture, controller);
     static int n = -1;

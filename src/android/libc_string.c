@@ -153,6 +153,7 @@ static long bx_lrand48(void) {
     g_random = x = (x * 0x5DEECE66Dull + 0xB) & 0xFFFFFFFFFFFFull;
     return (long)(x >> 17);
 }
+uint64_t bionic_chance(const uint64_t *set) { if (set) g_random = *set; return g_random; }                                       // see shape.c
 static void bx_srand48(long s) { g_random = ((uint64_t)(uint32_t)s << 16 | 0x330E) & 0xFFFFFFFFFFFFull; }
 static int bx_rand(void) { return (int)bx_lrand48(); }
 static void bx_srand(unsigned s) { bx_srand48((long)s); }

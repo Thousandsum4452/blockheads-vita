@@ -12,7 +12,7 @@
 #else
 #include <GLES2/gl2.h>
 #endif
-#define VERSION "1"                              // another number: measured anew
+#define VERSION "2"                              // another number: measured anew
 #define W 960
 #define H 544
 #define SQUARE 32                                // pixels, as the ground is at a usual distance
@@ -148,6 +148,9 @@ static bool measure(const Measure *m) {
     const int which = lean_find("Block");
     char *lv = v && which >= 0 ? lean_text(which, v, false) : NULL, *lf = f && which >= 0 ? lean_text(which, f, true) : NULL;
     const unsigned was = v && f ? m->link(v, f) : 0, ours = lv && lf ? m->link(lv, lf) : 0;
+    char *sv = v && which >= 0 && lean_simple_allowed(which) ? lean_simple(which, v, false) : NULL, *sf = f && sv ? lean_simple(which, f, true) : NULL;
+    const unsigned smooth = sv && sf ? m->link(sv, sf) : 0;
+    free(sv); free(sf);
     free(v); free(f); free(lv); free(lf);
     uint32_t *px = a_picture(2048, 1), *small = a_picture(256, 2);
     Corner *c = malloc(sizeof(Corner) * 6 * (60 * 34 + 120 * 68));
@@ -169,6 +172,7 @@ static bool measure(const Measure *m) {
         use(ours);
         const float b = layers(0, n), b2 = layers(n, far);
         LOGI("test", "a screen full of ground: %.2f ms as the game does it, %.2f ms our way; far away %.2f", (double)a, (double)b, (double)b2);
+        if (smooth) { use(smooth); const float s = layers(0, n); LOGI("test", "a screen full of ground without block detail: %.2f ms", (double)s); use(ours); }
         if (was) {
             use(was); uint32_t *one = seen(0, n);
             use(ours); uint32_t *two = seen(0, n);
@@ -214,18 +218,20 @@ static bool measure(const Measure *m) {
     } else LOGW("test", "not enough for the test: %s%s%s", px && small && c ? "" : "memory ", ours ? "" : "our effect ", was ? "" : "the game's effect");
     if (was) glDeleteProgram(was);
     if (ours) glDeleteProgram(ours);
+    if (smooth) glDeleteProgram(smooth);
     free(px); free(small); free(c);
     return good;
 }
 // ---- the sky behind the ground (src/game/behind.c) -----------------------------------------------------------------------
 // Ground on the left half; then, with a depth range that has no depth, a sky over all of it and half a cloud over that; then something in front.
-static void full(float x0, float x1, float z) {
-    static float at[4][4];
+// All of it in one go, as a picture of the game: at glFinish() a Vita forgets the depths of what was drawn (vitaGL keeps them for the length of one
+// picture only). In 0.11.4 there was one after each of these, so the test failed on every real Vita, and the sky was painted the old way.
+static void full(int n, float x0, float x1, float z) {
+    static float at[4][4][4];                    // each has its own, as long as the picture is not finished
     const float c[4][4] = { { x0, -1, z, 1 }, { x1, -1, z, 1 }, { x0, 1, z, 1 }, { x1, 1, z, 1 } };
-    memcpy(at, c, sizeof at);
-    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, at);
+    memcpy(at[n], c, sizeof c);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, at[n]);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    glFinish();                                  // at[] is used again
 }
 static bool near_to(const uint8_t *p, int r, int g, int b) { return abs(p[0] - r) < 12 && abs(p[1] - g) < 12 && abs(p[2] - b) < 12; }
 static bool sky(const Measure *m) {
@@ -242,14 +248,15 @@ static bool sky(const Measure *m) {
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glClearColor(1, 0, 1, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    glUniform4f(tint, 0.8f, 0, 0, 1); full(-1, 0, 0.997f);
+    glUniform4f(tint, 0.8f, 0, 0, 1); full(0, -1, 0, 0.997f);
     glDepthRangef(MEASURE_FAR, MEASURE_FAR); glDepthFunc(GL_LEQUAL);
-    glUniform4f(tint, 0, 0.8f, 0, 1); full(-1, 1, 0.5f);
+    glUniform4f(tint, 0, 0.8f, 0, 1); full(1, -1, 1, 0.5f);
     glEnable(GL_BLEND);
-    glUniform4f(tint, 0, 0, 0.4f, 0.5f); full(-1, 1, -0.5f);
+    glUniform4f(tint, 0, 0, 0.4f, 0.5f); full(2, -1, 1, -0.5f);
     glDisable(GL_BLEND);
     glDepthRangef(0, 1); glDepthFunc(GL_LESS);
-    glUniform4f(tint, 0.8f, 0.8f, 0.8f, 1); full(0.5f, 1, 0.998f);
+    glUniform4f(tint, 0.8f, 0.8f, 0.8f, 1); full(3, 0.5f, 1, 0.998f);
+    glFinish();
     uint8_t px[3][4];
     for (int i = 0; i < 3; i++) glReadPixels(i == 0 ? 200 : i == 1 ? 600 : 850, 272, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px[i]);
     const bool good = near_to(px[0], 204, 0, 0) && near_to(px[1], 0, 102, 102) && near_to(px[2], 204, 204, 204);

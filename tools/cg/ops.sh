@@ -1,4 +1,4 @@
-for n in ${1:-Block BlockTransparent StaticDrawCubes WorldObjectNewLighting LightQuads CloudHD SkyBetter Vignette}; do for w in "" x; do ASAN_OPTIONS=detect_leaks=0 ./run $n $w >/dev/null 2>&1
+for n in ${1:-Block BlockTransparent StaticDrawCubes}; do for w in "" x s; do ASAN_OPTIONS=detect_leaks=0 ./run $n $w >/dev/null 2>&1
 python3 - <<'E'
 for k in 'fv':
     s=open('/tmp/tr2/o.'+k).read()

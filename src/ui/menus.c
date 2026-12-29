@@ -8,6 +8,7 @@
 #include "../game/controls.h"
 #include "../game/creative.h"
 #include "../game/game.h"
+#include "../game/graphics.h"
 #include "../game/hud.h"
 #include "../game/look.h"
 #include "../game/shop.h"
@@ -60,32 +61,79 @@ static void audio_paint(bool over) {
 }
 static const Menu g_audio = { .title = "PAUSED - AUDIO OPTIONS", .x = 269, .w = 422, .items = audio_items, .act = audio_act, .paint = audio_paint, .first = MUSIC };
 
-// ---- video --------------------------------------------------------------------------------------------------------------------------
-enum { LOOK = 2, PICTURE, FPS, BATTERY, IDLE, FILM, NOHUD };
-static int video_items(Item *to) {
-    static const char *const fps[] = { "60", "30" };
-    static const char *const picture[] = { "AUTO", "SHARPEST", "FASTER", "FASTEST" };
-    const float r = X + W, h = 45;
+// ---- graphics -----------------------------------------------------------------------------------------------------------------------
+enum { PRESET = 2, SIZE, FPS, SHINE, GLOW, CLOUDS, EDGES };
+static int graphics_items(Item *to) {
+    static const char *const fps[] = { "60", "30" }, *const size[] = { "SHARP", "SHARP", "SMALLER", "SMALLEST" };
+    const float r = X + W, h = 37;
     int n = 0;
-#define LINE(i) (69.0f + (float)(i) * 50.0f)
-    to[n++] = (Item){ .kind = ITEM_SWITCH, .id = LOOK, .x = r - 2 * h, .y = LINE(0), .w = 2 * h, .h = h, .label = "CLASSIC LOOK:", .on = look_classic(), .dark = !look_ready() };
-    to[n++] = (Item){ .kind = ITEM_VALUE, .id = PICTURE, .x = r - 216, .y = LINE(1), .w = 216, .h = h, .label = "PICTURE:", .text = picture[g_layout.picture] };
-    to[n++] = (Item){ .kind = ITEM_PARTS, .id = FPS, .x = r - 216, .y = LINE(2), .w = 216, .h = h, .label = "FPS:", .names = fps, .parts = 2, .on = g_layout.fps == FPS_30 };
-    to[n++] = (Item){ .kind = ITEM_SWITCH, .id = BATTERY, .x = r - 2 * h, .y = LINE(3), .w = 2 * h, .h = h, .label = "SAVE BATTERY:", .on = g_layout.battery };
-    to[n++] = (Item){ .kind = ITEM_VALUE, .id = IDLE, .x = r - 216, .y = LINE(4), .w = 216, .h = h, .label = "IDLE PAUSE:", .text = layout_rest_text(g_layout.rest) };
-    to[n++] = (Item){ .kind = ITEM_SWITCH, .id = FILM, .x = r - 2 * h, .y = LINE(5), .w = 2 * h, .h = h, .label = "FILM CAMERA:", .on = g_layout.film };
-    to[n++] = (Item){ .kind = ITEM_SWITCH, .id = NOHUD, .x = r - 2 * h, .y = LINE(6), .w = 2 * h, .h = h, .label = "NO HUD:", .on = g_layout.nohud };
-    to[n++] = (Item){ .kind = ITEM_BUTTON, .id = 1, .x = X, .y = 462, .w = W, .h = 54, .text = "OK", .color = SKIN_GREEN };
+#define GLINE(i) (68.0f + (float)(i) * 43.0f)
+    to[n++] = (Item){ .kind = ITEM_VALUE, .id = PRESET, .x = r - 236, .y = GLINE(0), .w = 236, .h = 42, .label = "PRESET:", .text = layout_graphics_text(g_layout.graphics) };
+    to[n++] = (Item){ .kind = ITEM_VALUE, .id = SIZE, .x = r - 216, .y = GLINE(1.35f), .w = 216, .h = h, .label = "PICTURE:", .text = size[g_layout.picture] };
+    to[n++] = (Item){ .kind = ITEM_PARTS, .id = FPS, .x = r - 216, .y = GLINE(2.35f), .w = 216, .h = h, .label = "FPS:", .names = fps, .parts = 2, .on = g_layout.fps == FPS_30 };
+    to[n++] = (Item){ .kind = ITEM_SWITCH, .id = SHINE, .x = r - 2 * h, .y = GLINE(3.35f), .w = 2 * h, .h = h, .label = "BLOCK DETAIL:", .on = g_layout.shine };
+    to[n++] = (Item){ .kind = ITEM_SWITCH, .id = GLOW, .x = r - 2 * h, .y = GLINE(4.35f), .w = 2 * h, .h = h, .label = "LAMP GLOW:", .on = g_layout.glow };
+    to[n++] = (Item){ .kind = ITEM_SWITCH, .id = CLOUDS, .x = r - 2 * h, .y = GLINE(5.35f), .w = 2 * h, .h = h, .label = "CLOUDS:", .on = g_layout.clouds };
+    to[n++] = (Item){ .kind = ITEM_SWITCH, .id = EDGES, .x = r - 2 * h, .y = GLINE(6.35f), .w = 2 * h, .h = h, .label = "DARK EDGES:", .on = g_layout.edges };
+    to[n++] = (Item){ .kind = ITEM_BUTTON, .id = 1, .x = X, .y = 471, .w = W, .h = 48, .text = "OK", .color = SKIN_GREEN };
+    return n;
+}
+static void graphics_act(int id, int step) {
+    if (id == 1) { menu_back(); return; }
+    if (id == PRESET) {                          // MY OWN comes by itself, with the first thing that is changed
+        const int n = GRAPHICS_OWN, was = g_layout.graphics;
+        graphics_choose(was == GRAPHICS_OWN ? (step < 0 ? n - 1 : 0) : (was + step + n) % n);
+    } else {
+        if (id == SIZE) { const int s = g_layout.picture > PICTURE_SHARP ? g_layout.picture - PICTURE_SHARP : 0; g_layout.picture = (uint8_t)(PICTURE_SHARP + (s + step + 3) % 3); }
+        if (id == FPS) g_layout.fps = step == STEP_PART + 1 ? FPS_30 : FPS_60;
+        if (id == SHINE) g_layout.shine = !g_layout.shine;
+        if (id == GLOW) g_layout.glow = !g_layout.glow;
+        if (id == CLOUDS) g_layout.clouds = !g_layout.clouds;
+        if (id == EDGES) g_layout.edges = !g_layout.edges;
+        if (id != FPS || g_layout.graphics == GRAPHICS_BATTERY) graphics_own();
+    }
+    game_aim(g_layout.fps == FPS_30 ? 30 : 60);
+    layout_save();
+}
+static void graphics_paint(bool over) {
+    if (!over) return;
+    static const char *const sets[] = { "AUTO: AS GOOD AS IT GETS, AND A STEP LOWER ONLY WHEN A PLACE IS TOO HEAVY.", "HIGH: EVERYTHING ON.", "MEDIUM: SHARP, WITHOUT BLOCK DETAIL AND DARK EDGES.",
+        "LOW: A SMALLER PICTURE AND NO EXTRAS. FOR THE HEAVIEST WORLDS.", "BATTERY: SHARP, NO EXTRAS, 30 FPS. LASTS THE LONGEST.", "MY OWN: WHAT YOU CHOSE BELOW." };
+    static const char *const about[] = { [SIZE] = "SHARP: EVERY POINT OF THE SCREEN. SMALLER IS SOFTER, AND MUCH LESS WORK.", [FPS] = "PICTURES A SECOND. 60 IS SMOOTHER, 30 SAVES BATTERY.",
+        [SHINE] = "THE SMALL BUMPS AND EDGES ON THE BLOCKS. OFF: THEY ARE SMOOTH.", [GLOW] = "THE SOFT LIGHT AROUND TORCHES AND LAMPS. THEY STILL LIGHT UP THE ROOM.", [CLOUDS] = "THE CLOUDS IN THE SKY.",
+        [EDGES] = "THE SOFT SHADOW IN THE CORNERS OF THE SCREEN." };
+    const int at = menu_selected();
+    skin_lines(480, 396, 380, at >= SIZE && at <= EDGES ? about[at] : sets[g_layout.graphics], 15, 19, 1, SKIN_WHITE, true);
+}
+static const Menu g_graphics_page = { .title = "PAUSED - GRAPHICS", .x = 269, .w = 422, .items = graphics_items, .act = graphics_act, .paint = graphics_paint, .first = PRESET };
+static void graphics_menu(void) { menu_show(&g_graphics_page); }
+
+// ---- video --------------------------------------------------------------------------------------------------------------------------
+enum { LOOK = 2, GRAPHIC, BATTERY, IDLE, INFO, TAB, FILM, NOHUD };
+static int video_items(Item *to) {
+    const float r = X + W, h = 37;
+    int n = 0;
+#define LINE(i) (66.0f + (float)(i) * 40.0f)
+    to[n++] = (Item){ .kind = ITEM_ROW, .id = GRAPHIC, .x = X, .y = LINE(0.12f), .w = W, .h = 44, .text = "GRAPHICS", .note = layout_graphics_text(g_layout.graphics) };
+    to[n++] = (Item){ .kind = ITEM_SWITCH, .id = LOOK, .x = r - 2 * h, .y = LINE(1.35f), .w = 2 * h, .h = h, .label = "CLASSIC LOOK:", .on = look_classic(), .dark = !look_ready() };
+    to[n++] = (Item){ .kind = ITEM_SWITCH, .id = BATTERY, .x = r - 2 * h, .y = LINE(2.35f), .w = 2 * h, .h = h, .label = "SAVE BATTERY:", .on = g_layout.battery };
+    to[n++] = (Item){ .kind = ITEM_VALUE, .id = IDLE, .x = r - 216, .y = LINE(3.35f), .w = 216, .h = h, .label = "IDLE PAUSE:", .text = layout_rest_text(g_layout.rest) };
+    to[n++] = (Item){ .kind = ITEM_VALUE, .id = INFO, .x = r - 216, .y = LINE(4.35f), .w = 216, .h = h, .label = "INFO LINE:", .text = layout_info_text(g_layout.info) };
+    to[n++] = (Item){ .kind = ITEM_VALUE, .id = TAB, .x = r - 216, .y = LINE(5.35f), .w = 216, .h = h, .label = "MENU CLOCK:", .text = layout_tab_text(g_layout.tab) };
+    to[n++] = (Item){ .kind = ITEM_SWITCH, .id = FILM, .x = r - 2 * h, .y = LINE(6.35f), .w = 2 * h, .h = h, .label = "FILM CAMERA:", .on = g_layout.film };
+    to[n++] = (Item){ .kind = ITEM_SWITCH, .id = NOHUD, .x = r - 2 * h, .y = LINE(7.35f), .w = 2 * h, .h = h, .label = "NO HUD:", .on = g_layout.nohud };
+    to[n++] = (Item){ .kind = ITEM_BUTTON, .id = 1, .x = X, .y = 471, .w = W, .h = 48, .text = "OK", .color = SKIN_GREEN };
     return n;
 }
 static void hud_off(void) { g_layout.nohud = 1; layout_save(); ui_changed(); }
 static void video_act(int id, int step) {
     if (id == 1) { menu_back(); return; }
     if (id == LOOK) { look_set(!look_classic()); return; }
-    if (id == PICTURE) g_layout.picture = (uint8_t)((g_layout.picture + step + PICTURE_COUNT) % PICTURE_COUNT);
-    if (id == FPS) { g_layout.fps = step == STEP_PART + 1 ? FPS_30 : FPS_60; game_aim(g_layout.fps == FPS_30 ? 30 : 60); }
+    if (id == GRAPHIC) { graphics_menu(); return; }
     if (id == BATTERY) g_layout.battery = !g_layout.battery;
     if (id == IDLE) g_layout.rest = (uint8_t)((g_layout.rest + step + REST_COUNT) % REST_COUNT);
+    if (id == INFO) g_layout.info = (uint8_t)((g_layout.info + step + INFO_COUNT) % INFO_COUNT);
+    if (id == TAB) g_layout.tab = (uint8_t)((g_layout.tab + step + TAB_COUNT) % TAB_COUNT);
     if (id == FILM) g_layout.film = !g_layout.film;
     if (id == NOHUD) {
         if (!g_layout.nohud) { menu_ask("NO HUD", NULL, "EVERYTHING ON THE SCREEN IS HIDDEN.\n\nTO PAUSE: PRESS START, OR TAP THE TOP LEFT CORNER. THE PAUSE BUTTON IS STILL THERE, BUT INVISIBLE.\n\nSHOW IT AGAIN: HERE, OR HOLD SELECT AND PRESS START.", "CANCEL", "OK", SKIN_GREEN, hud_off); return; }
@@ -95,14 +143,15 @@ static void video_act(int id, int step) {
 }
 static void video_paint(bool over) {
     if (!over) return;
-    static const char *const about[] = { [LOOK] = "THE SMALL PICTURES OF THE FIRST VERSION OF THE GAME.", [PICTURE] = "AUTO MAKES THE PICTURE LESS SHARP ONLY WHEN A WORLD IS TOO HEAVY.", [FPS] = "PICTURES A SECOND. 60: AS MANY AS THE VITA MANAGES. 30 SAVES BATTERY.",
-        [BATTERY] = "SLOWS THE PROCESSOR DOWN WHEN THE GAME DOES NOT NEED ALL OF IT.", [IDLE] = "THE GAME PAUSES ITSELF WHEN YOU DO NOTHING FOR SO LONG.", [FILM] = "THE CAMERA GOES SLOWLY AND EVENLY AND STAYS WHERE YOU LEAVE IT.", [NOHUD] = "NO HUD HIDES EVERYTHING. TAP THE TOP LEFT CORNER TO PAUSE." };
+    static const char *const about[] = { [LOOK] = "THE SMALL PICTURES OF THE FIRST VERSION OF THE GAME.", [GRAPHIC] = "HOW GOOD IT LOOKS, HOW SMOOTH IT IS, AND HOW LONG THE BATTERY LASTS.",
+        [BATTERY] = "SLOWS THE PROCESSOR DOWN WHEN THE GAME DOES NOT NEED ALL OF IT.", [IDLE] = "THE GAME PAUSES ITSELF WHEN YOU DO NOTHING FOR SO LONG.", [INFO] = "A SMALL LINE AT THE TOP OF THE SCREEN: CLOCK, PLACE OR PICTURES A SECOND.", [TAB] = "THE REAL TIME AND THE BATTERY AT THE TOP OF THE PLAYER MENU.",
+        [FILM] = "THE CAMERA GOES SLOWLY AND EVENLY AND STAYS WHERE YOU LEAVE IT.", [NOHUD] = "NO HUD HIDES EVERYTHING. TAP THE TOP LEFT CORNER TO PAUSE." };
     const int at = menu_selected();
     const LookState look = look_state();
     const char *t = at == LOOK && look == LOOK_BUSY ? "ONE MOMENT: THE LARGE PICTURES ARE READ. THIS TAKES ABOUT FIVE SECONDS." : at == LOOK && look == LOOK_WAITS ? "THE NEW LOOK COMES WHEN YOU ARE BACK IN THE MAIN MENU." : at >= LOOK && at <= NOHUD ? about[at] : about[NOHUD];
-    skin_lines(480, 428, 392, t, 15, 18, 1, at == LOOK && look != LOOK_DONE ? SKIN_YELLOW : SKIN_WHITE, true);
+    skin_lines(480, 438, 396, t, 15, 18, 1, at == LOOK && look != LOOK_DONE ? SKIN_YELLOW : SKIN_WHITE, true);
 }
-static const Menu g_video = { .title = "PAUSED - VIDEO OPTIONS", .x = 269, .w = 422, .items = video_items, .act = video_act, .paint = video_paint, .first = LOOK };
+static const Menu g_video = { .title = "PAUSED - VIDEO OPTIONS", .x = 269, .w = 422, .items = video_items, .act = video_act, .paint = video_paint, .first = GRAPHIC };
 
 // ---- time and weather ------------------------------------------------------------------------------------------------------------------
 enum { TIME_LOCK = 2, WET_LOCK, TIMES, FAST = TIMES + SKY_TIMES, WETS };

@@ -52,12 +52,13 @@ static bool note(const char *path, char what, const char *name) {          // on
     return fclose(f) == 0 && ok;
 }
 // One effect, or our quicker version of it (lean.h), which has a line of its own: "Block~1". False: the memory card takes nothing.
-static bool prepare(const char *path, const char *name, int lean, char *state, bool (*make)(const char *, const char *, const char *)) {
+// simple: its version without block detail (pairs.h), "Block~s1".
+static bool prepare(const char *path, const char *name, int lean, bool simple, char *state, bool (*make)(const char *, const char *, const char *)) {
     char line[NAME + 8];
-    snprintf(line, sizeof line, lean < 0 ? "%s" : "%s~" LEAN_VERSION, name);
+    snprintf(line, sizeof line, lean < 0 ? "%s" : simple ? "%s~s" LEAN_VERSION : "%s~" LEAN_VERSION, name);
     char *v = effects_file(name, ".vsh"), *p = effects_file(name, ".fsh");
     if (lean >= 0) {
-        char *a = v ? lean_text(lean, v, false) : NULL, *b = p ? lean_text(lean, p, true) : NULL;
+        char *a = v ? (simple ? lean_simple : lean_text)(lean, v, false) : NULL, *b = p ? (simple ? lean_simple : lean_text)(lean, p, true) : NULL;
         free(v); free(p);
         v = a; p = b;
     }
@@ -75,7 +76,7 @@ static bool prepare(const char *path, const char *name, int lean, char *state, b
 int effects_prepare(const char *folder, bool (*make)(const char *, const char *, const char *), void (*progress)(int, int)) {
     const int n = list();
     char path[300], line[100];
-    char state[MOST] = "", quick[MOST] = "";     // '?' begun, '+' made, '-' cannot be made; quick: the same for our own version
+    char state[MOST] = "", quick[MOST] = "", plainer[MOST] = "";     // plainer: without block detail; '?' begun, '+' made, '-' cannot be made; quick: the same for our own version
     snprintf(path, sizeof path, "%s/plain.txt", folder);                   // a file of that name: all as the game has it, to compare
     FILE *f = fopen(path, "rb");
     const bool plain = f != NULL;
@@ -87,14 +88,17 @@ int effects_prepare(const char *folder, bool (*make)(const char *, const char *,
         line[strcspn(line, "\r\n")] = 0;
         if (!line[0] || line[1] != ' ') continue;
         char *ours = strchr(line, '~');
-        if (ours) { *ours++ = 0; if (strcmp(ours, LEAN_VERSION)) continue; }
-        for (int i = 0; i < n; i++) if (!strcmp(line + 2, g_name[i])) (ours ? quick : state)[i] = line[0];
+        const bool s = ours && !strcmp(ours + 1, "s" LEAN_VERSION);
+        if (ours) { *ours++ = 0; if (!s && strcmp(ours, LEAN_VERSION)) continue; }
+        for (int i = 0; i < n; i++) if (!strcmp(line + 2, g_name[i])) (s ? plainer : ours ? quick : state)[i] = line[0];
     }
     if (f) fclose(f);
     int todo = 0, done = 0, used = 0;
     for (int i = 0; i < n; i++) {
         const int lean = plain ? -1 : lean_find(g_name[i]);
-        if (lean < 0) quick[i] = '-';
+        if (lean < 0) quick[i] = plainer[i] = '-';
+        else if (!lean_has_simple(lean)) plainer[i] = '-';
+        todo += !plainer[i];
         todo += !quick[i] || (quick[i] != '+' && !state[i]);
         if ((lean >= 0 && quick[i] == '?') || (quick[i] != '+' && state[i] == '?')) LOGW("gl", "the app stopped while the effect %s was made: left alone", g_name[i]);
     }
@@ -103,13 +107,16 @@ int effects_prepare(const char *folder, bool (*make)(const char *, const char *,
         const int lean = quick[i] == '-' ? -1 : lean_find(g_name[i]);
         if (quick[i] != '+' && (!quick[i] || !state[i]) && progress) progress(done, todo);
         bool can = true, one = false;
-        if (!quick[i]) { can = prepare(path, g_name[i], lean, &quick[i], make); one = true; }
-        if (can && quick[i] != '+' && !state[i]) { can = prepare(path, g_name[i], -1, &state[i], make); one = true; }
+        if (!quick[i]) { can = prepare(path, g_name[i], lean, false, &quick[i], make); one = true; }
+        if (can && quick[i] != '+' && !state[i]) { can = prepare(path, g_name[i], -1, false, &state[i], make); one = true; }
+        const int also = lean_find(g_name[i]);
+        if (can && !plainer[i]) { if (progress) progress(done + one, todo); can = prepare(path, g_name[i], also, true, &plainer[i], make); done++; }
         if (!can) { LOGW("gl", "the memory card takes nothing: effects are made when they are needed"); break; }        // otherwise it would begin anew with every start
         if (quick[i] == '+') { lean_allow(lean); used++; }
+        if (plainer[i] == '+') lean_allow_simple(also);
         done += one;
     }
-    if (done) LOGI("gl", "%d of %d effects prepared in %u ms", done, n, (unsigned)(plat_ms() - t0));
+    if (done) LOGI("gl", "%d prepared for %d effects in %u ms", done, n, (unsigned)(plat_ms() - t0));
     LOGI("gl", "%d of %d effects are our quicker versions", used, LEAN);
     return done;
 }

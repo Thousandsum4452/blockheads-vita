@@ -93,6 +93,7 @@ Settings settings_load(void) {
         if (!strcmp(key, "fps")) s.fps = !strcmp(val, "60") ? 60 : !strcmp(val, "30") ? 30 : 0;
         if (!strcmp(key, "drawing")) s.one_thread = strcmp(val, "one") == 0;                     // "one": on the game's own thread, as until 0.10.1
         if (!strcmp(key, "windows")) s.old_windows = strcmp(val, "old") == 0;                    // as until 0.11.0 (trim.c)
+        if (!strcmp(key, "behindmenu")) s.menu_all = strcmp(val, "draw") == 0;                   // as until 0.12.2 (ui_before_world)
         if (!strcmp(key, "sky")) s.sky_first = strcmp(val, "first") == 0;                        // as until 0.11.3 (behind.c)
         if (!strcmp(key, "hud")) s.hud_each = strcmp(val, "each") == 0;                          // as until 0.11.3 (kept.c)
         if (!strcmp(key, "power")) s.low_power = strcmp(val, "full") != 0;

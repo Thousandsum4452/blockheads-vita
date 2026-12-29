@@ -3,6 +3,7 @@
 #include "ui.h"
 #include "skin.h"
 #include "../core/log.h"
+#include "../gfx/pairs.h"
 #include "../gfx/still.h"
 #include "../loader/symbols.h"
 #include <math.h>
@@ -40,6 +41,14 @@ static void make_program(void *unused) {         // on the thread that draws: th
     glUniform1i(glGetUniformLocation(g_prog, "pic"), 0);
 }
 
+void glDepthRangef(float, float); void glDepthFunc(int); void glDepthMask(int);
+extern int g_depth_func, g_depth_mask;
+static void in_front(unsigned what) {            // on the thread that draws. 1: written, whatever is there, at the nearest depth there is; 2: seen where that is not; 0, 3: as the game has it
+    if (what == 1) { glDepthRangef(0, 0); glDepthFunc(0x0207 /* always */); glDepthMask(1); }
+    else if (what == 2) { glEnable(0x0B71); glDepthRangef(0, 0); glDepthFunc(0x0205 /* not equal */); glDepthMask(0); }
+    else { if (what == 3) glDisable(0x0B71); glDepthRangef(0, 1); glDepthFunc(g_depth_func); glDepthMask(g_depth_mask); }
+}
+
 #define GQ_NAMES
 #include "../gfx/queue.h"                        // from here on these names write the calls down
 #define SCREEN_W 960
@@ -60,8 +69,8 @@ static const unsigned g_caps[5] = { BLEND, DEPTH_TEST, CULL_FACE, SCISSOR_TEST, 
 static uint16_t g_arrays_of[PROGRAMS];                // for each program the arrays its shader reads, as the game named them; 0: it did not say
 static void s_name_array(unsigned p, unsigned i, const char *name) { if (p < PROGRAMS && i < 16) g_arrays_of[p] |= (uint16_t)(1u << i); glBindAttribLocation(p, i, name); }
 // The number is given to another program later, which may read fewer: arrays left over from before may not be memory any more.
-static void s_del_program(unsigned p) { if (p < PROGRAMS) g_arrays_of[p] = 0; glDeleteProgram(p); }
-static void s_program(unsigned p) { g_s.program = p; still_reads(p < PROGRAMS && g_arrays_of[p] ? g_arrays_of[p] : 0xffff); glUseProgram(p); }
+static void s_del_program(unsigned p) { if (p < PROGRAMS) g_arrays_of[p] = 0; pair_gone(p); glDeleteProgram(p); }
+static void s_program(unsigned p) { g_s.program = p; still_reads(p < PROGRAMS && g_arrays_of[p] ? g_arrays_of[p] : 0xffff); gq_post((void *)pair_use, 1, (const GqWord[]){ p }); }
 static void s_buffer(unsigned t, unsigned b) { if (t == ARRAY_BUFFER) g_s.array = b; else if (t == ELEMENT_BUFFER) g_s.element = b; glBindBuffer(t, b); still_bound(g_s.array, g_s.element); }
 static void s_del_buffers(int n, const unsigned *b) {
     for (int i = 0; i < n; i++) { still_buffer_gone(b[i]); if (g_s.array == b[i]) g_s.array = 0; if (g_s.element == b[i]) g_s.element = 0; }
@@ -86,7 +95,14 @@ static void cut_to_view(void) {
 }
 static void s_scissor(int x, int y, int w, int h) { g_s.cut[0] = x; g_s.cut[1] = y; g_s.cut[2] = w; g_s.cut[3] = h; if (!g_s.cutting) glScissor(x, y, w, h); }
 static void s_into(int t, int b) { glBindFramebuffer(t, b); g_s.buffer = b; cut_to_view(); }
-static void s_clear(unsigned what) { if (g_s.cutting) glDisable(SCISSOR_TEST); glClear(what); if (g_s.cutting) glEnable(SCISSOR_TEST); }      // the size of the view does not count for this one
+static bool g_covered;
+static void cover_again(void);
+static void s_clear(unsigned what) {
+    if (g_s.cutting) glDisable(SCISSOR_TEST);
+    glClear(what);                               // the size of the view does not count for this one
+    if (g_s.cutting) glEnable(SCISSOR_TEST);
+    if (what & 0x100) cover_again();             // the depths
+}
 static void cap(unsigned c, bool on) { for (int i = 0; i < 5; i++) if (g_caps[i] == c) g_s.on[i] = on; }
 static void s_enable(unsigned c) { cap(c, true); if (c == SCISSOR_TEST) cut_to_view(); glEnable(c); }
 static void s_disable(unsigned c) { cap(c, false); glDisable(c); if (c == SCISSOR_TEST) { g_s.cutting = false; cut_to_view(); } }
@@ -99,13 +115,20 @@ static void s_attr_off(unsigned i) { if (i < 3) g_s.attr_on[i] = false; still_ar
 static void s_attr(unsigned i, int n, unsigned t, unsigned char norm, int stride, const void *p) {
     still_pointer(i, n, t, norm, stride, p, g_s.array);
 }
+// While a large menu is open (overlay_cover): what the game draws without looking at depths, its own menu and the buttons, is left out behind it
+// too. All of it is given the nearest depth and only counts where that is not there yet, so everywhere but on the cover.
+static bool aside(void) { if (!g_covered || g_s.on[1] || g_s.buffer || gq_tape_runs()) return false; gq_post((void *)in_front, 1, (const GqWord[]){ 2 }); return true; }
+static void aside_no_more(void) { gq_post((void *)in_front, 1, (const GqWord[]){ 3 }); }
+static void s_draw_arrays(unsigned how, int from, int n) { if (gfx_left_out(g_s.program)) return; const bool a = aside(); still_draw_arrays(how, from, n); if (a) aside_no_more(); }
+static void s_draw_elements(unsigned how, int n, unsigned type, const void *at) { if (gfx_left_out(g_s.program)) return; const bool a = aside(); still_draw_elements(how, n, type, at); if (a) aside_no_more(); }
+void overlay_uncover(void) { g_covered = false; }
 const SymEntry g_gl_state_syms[] = {
     SYM_AS("glUseProgram", s_program), SYM_AS("glDeleteProgram", s_del_program), SYM_AS("glBindAttribLocation", s_name_array), SYM_AS("glBindBuffer", s_buffer), SYM_AS("glDeleteBuffers", s_del_buffers), SYM_AS("glActiveTexture", s_active),
     SYM_AS("glBindTexture", s_texture), SYM_AS("glDeleteTextures", s_del_textures), SYM_AS("glEnable", s_enable), SYM_AS("glDisable", s_disable),
     SYM_AS("glBlendFunc", s_blend), SYM_AS("glBlendFuncSeparate", s_blend4), SYM_AS("glColorMask", s_mask), SYM_AS("glViewport", s_view),
     SYM_AS("glScissor", s_scissor), SYM_AS("glClear", s_clear), SYM_AS("glBindFramebuffer", s_into), SYM_AS("glBindFramebufferOES", s_into),
     SYM_AS("glEnableVertexAttribArray", s_attr_on), SYM_AS("glDisableVertexAttribArray", s_attr_off), SYM_AS("glVertexAttribPointer", s_attr),
-    SYM_AS("glDrawArrays", still_draw_arrays), SYM_AS("glDrawElements", still_draw_elements), SYM_END
+    SYM_AS("glDrawArrays", s_draw_arrays), SYM_AS("glDrawElements", s_draw_elements), SYM_END
 };
 
 const int *overlay_view(void) { return g_s.view; }
@@ -117,7 +140,7 @@ void overlay_state_tell(void) {
     glColorMask(g_s.mask[0], g_s.mask[1], g_s.mask[2], g_s.mask[3]);
     glBlendFuncSeparate(g_s.blend[0], g_s.blend[1], g_s.blend[2], g_s.blend[3]);
     glViewport(g_s.view[0], g_s.view[1], g_s.view[2], g_s.view[3]);
-    glUseProgram(g_s.program);
+    gq_post((void *)pair_use, 1, (const GqWord[]){ g_s.program });
     for (unsigned i = 0; i < 3; i++) { glActiveTexture(TEXTURE0 + i); glBindTexture(TEXTURE_2D, g_s.tex[i]); }
     glActiveTexture(TEXTURE0 + g_s.unit);
     glBindBuffer(ARRAY_BUFFER, g_s.array);
@@ -163,7 +186,7 @@ static void end(void) {                          // back to how the game left it
     if (!g_s.on[0]) glDisable(BLEND);
     for (int i = 1; i < 5; i++) if (g_s.on[i] || (i == SCISSOR && g_s.cutting)) glEnable(g_caps[i]);
     glViewport(g_s.view[0], g_s.view[1], g_s.view[2], g_s.view[3]);
-    glUseProgram(g_s.program);
+    gq_post((void *)pair_use, 1, (const GqWord[]){ g_s.program });
     glBindTexture(TEXTURE_2D, g_s.tex[0]);
     glActiveTexture(TEXTURE0 + g_s.unit);
 }
@@ -260,6 +283,30 @@ void overlay_skin(const SkinQuad *q, int n) {
         end();
     }
 }
+
+static float g_cover[4];
+void overlay_cover(float x, float y, float w, float h) {
+    static unsigned white;
+    static const uint32_t one = 0xffffffffu;
+    static Point p[6];
+    static const float c[4] = { 0.03f, 0.08f, 0.23f, 1 };                  // of a menu, should one ever go away in the middle of a picture
+    if (!program() || g_s.buffer) return;
+    g_cover[0] = x; g_cover[1] = y; g_cover[2] = w; g_cover[3] = h;
+    glActiveTexture(TEXTURE0);
+    if (!white) white = new_texture(1, 1, &one, false); else glBindTexture(TEXTURE_2D, white);
+    quad(p, x, y, x + w, y + h, 0.5f, 0.5f, 0.5f, 0.5f, c);
+    begin(p, 6);
+    glDisable(BLEND);
+    glEnable(DEPTH_TEST);
+    gq_post((void *)in_front, 1, (const GqWord[]){ 1 });
+    glDrawArrays(4, 0, 6);
+    gq_post((void *)in_front, 1, (const GqWord[]){ 0 });
+    if (g_s.on[0]) glEnable(BLEND);
+    if (!g_s.on[1]) glDisable(DEPTH_TEST);
+    end();
+    g_covered = true;
+}
+static void cover_again(void) { if (g_covered && !g_s.buffer && !gq_tape_runs()) overlay_cover(g_cover[0], g_cover[1], g_cover[2], g_cover[3]); }
 
 // ---- the glow: a bright line around something with a soft light on both sides ----------------------------------------------
 #define GLOW_SIZE 64                             // the picture of it

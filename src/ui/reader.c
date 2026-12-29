@@ -109,7 +109,13 @@ static jvalue web_view(jobject self, const jvalue *a, struct JMethod *m) {
     const char *html = jni_string_utf(a[0].l);
     forget();
     const uint64_t t = plat_ms();
-    if (html) read_html(html);
+    if (html) {                                  // the port has makers as well
+        char head[] = "BLOCKHEADS VITA", port[] = "Creator of the PS Vita port: Thousandsum4452", artist[] = "Artist: Clammy_VI";
+        add_text(head, HEAD); add_text(port, PLAIN); add_text(artist, PLAIN); add_row("", 0, PLAIN);
+        const int ours = g_rows;
+        read_html(html);
+        if (g_rows == ours) forget();
+    }
     if (!g_rows) { LOGW("reader", "nothing to show"); return (jvalue){ 0 }; }
     lay_out();
     LOGI("reader", "%d lines on %d pages, in %u ms", g_rows, g_pages, (unsigned)(plat_ms() - t));

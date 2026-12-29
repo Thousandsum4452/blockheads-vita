@@ -2,6 +2,7 @@
 // One context on the game's main thread, drawing into an off-screen buffer of the Vita's size. BH_SHOT="100,400" saves
 // those pictures as /tmp/bh-gl/shot-N.ppm. GLES1 names exist only because the shared symbol table lists them.
 #include "../../gfx/lean.h"
+#include "../../gfx/pairs.h"
 #include "../../gfx/measure.h"
 #include "../../gfx/queue.h"
 #include "../../gfx/turn.h"
@@ -366,7 +367,7 @@ static bool turned(const uint32_t *px, int w, int h) {
     return true;
 }
 static bool as_always(const uint32_t *px, int w, int h) { glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px); glGenerateMipmap(GL_TEXTURE_2D); return true; }
-static void self_test(void) { if (getenv("BH_MEASURE")) printf("BH_MEASURE: sky %d\n", gfx_measure_sky(&(Measure){ link_texts, as_always, NULL })); if (getenv("BH_MEASURE")) printf("BH_MEASURE: %s\n", gfx_measure("/tmp/bh-gl", &(Measure){ link_texts, as_always, turned }) ? "turned" : "as they are"); }
+static void self_test(void) { if (getenv("BH_MEASURE")) lean_allow_simple(lean_find("Block")); if (getenv("BH_MEASURE")) printf("BH_MEASURE: sky %d\n", gfx_measure_sky(&(Measure){ link_texts, as_always, NULL })); if (getenv("BH_MEASURE")) printf("BH_MEASURE: %s\n", gfx_measure("/tmp/bh-gl", &(Measure){ link_texts, as_always, turned }) ? "turned" : "as they are"); }
 // The quicker effects (src/gfx/lean.c), explained to this computer. BH_PLAIN=1: the game's own.
 void glShaderSource(unsigned, int, const char *const *, const int *);
 static char *g_plain_text[512];                  // BH_TWIN=1: what the game wanted, for those that are ours
@@ -437,6 +438,7 @@ static void shader_source(unsigned sh, int n, const char *const *src, const int 
     char *s = NULL, *ours = NULL;
     size_t have = 0;
     for (int i = 0; i < n; i++) { size_t l = len && len[i] >= 0 ? (size_t)len[i] : strlen(src[i]); s = realloc(s, have + l + 1); memcpy(s + have, src[i], l); s[have += l] = 0; }
+    if (s) { for (int i = 0; i < 3; i++) lean_allow_simple(i); pair_shader(sh, s); }
     if (!plain && s) ours = lean_for(s);
     if (ours && getenv("BH_TWIN") && sh < 512) { g_plain_text[sh] = s; s = NULL; }
     if (ours && getenv("BH_TWIN_BAD") && strstr(ours, "bh_ground(")) { char *bad = strstr(ours, "outTexCoord.z"); if (bad) memcpy(bad, "outTexCoord.x", 13); }      // does the comparison see a mistake?
@@ -448,12 +450,29 @@ static void shader_source(unsigned sh, int n, const char *const *src, const int 
     } else glShaderSource(sh, n, src, len);
     free(s); free(ours);
 }
+static unsigned simple_program(unsigned like, const char *vertex, const char *fragment) {
+    static const char *const arrays[] = { "position", "texCoord", "other", "paintColor", "normal" };
+    const char *const text[2] = { vertex, fragment };
+    unsigned q = glCreateProgram();
+    int ok = 0;
+    for (int i = 0; i < 2; i++) {
+        unsigned sh = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
+        const char *part[] = { PRELUDE, i ? lean_sums : "", text[i] };
+        glShaderSource(sh, 3, part, NULL); glCompileShader(sh); glAttachShader(q, sh);
+    }
+    for (size_t i = 0; i < sizeof arrays / sizeof *arrays; i++) { const int at = glGetAttribLocation(like, arrays[i]); if (at >= 0) glBindAttribLocation(q, (unsigned)at, arrays[i]); }
+    glLinkProgram(q);
+    glGetProgramiv(q, GL_LINK_STATUS, &ok);
+    if (!ok) { char say[600] = ""; glGetProgramInfoLog(q, sizeof say, NULL, say); LOGE("real-gl", "simple: %s", say); }
+    return ok ? q : 0;
+}
 static void link_program(unsigned p) {
     int ok = 0;
     char text[600] = "";
     glLinkProgram(p);
     glGetProgramiv(p, GL_LINK_STATUS, &ok);
     if (!ok) { glGetProgramInfoLog(p, sizeof text, NULL, text); LOGE("real-gl", "program: %s", text); }
+    if (ok) pair_linked(p, simple_program);
     if (ok && getenv("BH_TWIN")) make_twin(p);
 }
 void glDrawRangeElements(unsigned m, unsigned a, unsigned b, int n, unsigned t, const void *i) { (void)a; (void)b; glDrawElements(m, n, t, i); }

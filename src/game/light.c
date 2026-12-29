@@ -8,7 +8,9 @@
 #include "light.h"
 #include "../core/log.h"
 #include "../loader/so_loader.h"
+#include "../platform/platform.h"
 #include "objc.h"
+#include "stops.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -192,8 +194,8 @@ static void touched_end(const Touched *t, const Light *l, void *self) {
         if (t->lit[j][i]) SEND(dynamic, "lightChangedAtMacroPos:sendReliably:", x, y, 1);
     }
 }
-static bool wakes(const uint8_t *t) { return (t[11] >= 52 && t[11] <= 60) || t[3] == 94 || t[3] == 144 || t[3] == 145; }                 // something appears there when light falls on it
-#define GLOWS 64
+static bool wakes(const uint8_t *t) { return (t[11] >= 52 && t[11] <= 60 && !(t[11] & 1)) || t[3] == 94 || t[3] == 144 || t[3] == 145; }                 // something appears there when light falls on it (52 to 60: gems that sleep; the odd ones are awake: until 0.12 they counted too, and with one of them near a lamp the game's own slow way was taken for ever)
+#define GLOWS 512
 
 static const void *g_gone;                       // the last world that was closed
 void light_world_gone(const void *world) { g_gone = world; }
@@ -244,7 +246,7 @@ static void add(void *self, void *cmd) {
         if (!tiles[i]) continue;
         const bool glows = g_glows(tiles[i]);
         if (glows && nglow < GLOWS) glow[nglow++] = (uint16_t)i;
-        else if (glows || wakes(tiles[i])) { g_add(self, cmd); return; }   // rare: the game does all of it
+        else if (glows || wakes(tiles[i])) { g_light_use.slow++; g_add(self, cmd); return; }                    // rare: the game does all of it
     }
     const float full = (float)(l.radius * 10), red = (float)AT(int, self, ArtificialLight_maxRed), green = (float)AT(int, self, ArtificialLight_maxGreen),
         blue = (float)AT(int, self, ArtificialLight_maxBlue), heat = (float)AT(int, self, ArtificialLight_maxHeat);
@@ -297,7 +299,9 @@ static bool no_difference(void *self, const Square *s, const Square *end) {
 }
 static void world_changed(void *self, void *cmd, Square **list) {
     if (no_difference(self, list[0], list[1])) { g_light_use.same++; return; }
+    const uint64_t t = plat_us();
     g_changed(self, cmd, list);
+    took(STOP_LIGHT, t);
 }
 
 // ---- the bench: the game's own function first, then ours, for each light ------------------------------------------

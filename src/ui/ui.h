@@ -31,7 +31,7 @@ void ui_ring(float x, float y, float r, float width, float part, uint32_t argb);
 enum { UI_LSTICK = 100, UI_RSTICK, UI_DPAD };
 
 // gl_overlay.c: lays things over the screen and puts OpenGL back as the game left it. Places in screen pixels, y down.
-enum { OVERLAY_POPUPS, OVERLAY_NAME, OVERLAY_HINTS, OVERLAY_RING, OVERLAY_CHEST, OVERLAY_CHEST_KIND, OVERLAY_CHEST_NAME, OVERLAY_CHEST_BAR, OVERLAY_INFO, OVERLAY_PICTURES };
+enum { OVERLAY_POPUPS, OVERLAY_NAME, OVERLAY_HINTS, OVERLAY_RING, OVERLAY_CHEST, OVERLAY_CHEST_KIND, OVERLAY_CHEST_NAME, OVERLAY_CHEST_BAR, OVERLAY_INFO, OVERLAY_TAB, OVERLAY_PICTURES };
 void overlay_picture(int slot, const uint32_t *px, int w, int h, float x, float y, float alpha, bool changed);          // premultiplied RGBA
 void overlay_free(int slot);
 unsigned overlay_new_picture(const void *px, int w, int h);                 // an OpenGL picture for the game itself to draw with; it stays
@@ -41,6 +41,9 @@ typedef struct { float x0, y0, x1, y1, u0, v0, u1, v1; uint32_t top, bottom; } S
 void overlay_sheet(const uint32_t *px);          // all of it, SKIN_SHEET_W x SKIN_SHEET_H
 void overlay_sheet_part(int x, int y, int w, int h, const uint32_t *px);
 void overlay_skin(const SkinQuad *q, int n);
+void overlay_cover(float x, float y, float w, float h);                    // nothing the world draws there afterwards is seen
+void overlay_uncover(void);                      // from here on everything is drawn again
+void ui_before_world(void);
 // The square marker: its four corners on the screen (-1..1, in a circle), and how it looks (0 white, 1 yellow, 2 red).
 void overlay_marker(const float corner[4][2], int look);
 typedef struct { int w[40]; } OverlayState;      // the game's OpenGL state, as gl_overlay.c follows it

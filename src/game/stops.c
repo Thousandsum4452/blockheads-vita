@@ -29,8 +29,20 @@ static void *(*g_sound)(void *, void *, void *);
 static uint32_t commit(void *self, void *cmd) { uint64_t t = plat_us(); uint32_t r = g_commit(self, cmd); took(STOP_COMMIT, t); return r; }
 static uint32_t chests(void *self, void *cmd) { uint64_t t = plat_us(); uint32_t r = g_chests(self, cmd); took(STOP_CHESTS, t); return r; }
 static void *sound(void *self, void *cmd, void *file) { uint64_t t = plat_us(); void *r = g_sound(self, cmd, file); took(STOP_SOUND, t); return r; }
+// What the world does when a square goes, and the way to a goal (at most 32 steps a picture). Light and sunlight say it themselves.
+#define DIG 0x576878                             // -[World removeTileAtWorldX:worldY:...], the longest of the three
+#define PATH 0xc9deb0                            // -[PathCreator updatePath]
+static uint32_t (*g_dig)(void *, void *, int, int, int, int, void *, int, int, int, int), (*g_path)(void *, void *);
+static uint32_t dig(void *self, void *cmd, int x, int y, int contents, int front, void *who, int only, int only_front, int tell, int keep) {
+    const uint64_t t = plat_us();
+    const uint32_t r = g_dig(self, cmd, x, y, contents, front, who, only, only_front, tell, keep);
+    took(STOP_DIG, t);
+    return r;
+}
+static uint32_t path(void *self, void *cmd) { const uint64_t t = plat_us(); const uint32_t r = g_path(self, cmd); took(STOP_PATH, t); static int say = -1; if (say < 0) say = plat_is_bench() && getenv("BH_WAY"); if (say && plat_us() - t > 500) LOGI("way", "%u us", (unsigned)(plat_us() - t)); return r; }
 static int g_deep;
 static uint32_t land(void *self, void *cmd, void *part, int x, int y, int around, int create) {
+    if (ground_is_copy(self)) return 0;
     uint64_t t = plat_us();
     g_deep++;
     uint32_t r = g_land(self, cmd, part, x, y, around, create);
@@ -56,8 +68,8 @@ void stops_picture(void) {
         all++;
         if (us / 1000 > longest) longest = (unsigned)(us / 1000);
         #define MS(what) (unsigned)(g_us[what] / 1000)
-        if (told++ < 300) LOGI("stop", "a picture took %u ms (this thread had a processor for %u of them): the world %u, drawing %u; in there: saving %u (to the card %u, portal chests %u), %u sounds read %u, %u parts of the world loaded %u, what stands in them %u, ground %u (%u built here), menus and buttons %u, beforehand for later pictures %u, fingers and keys given to the game %u; waiting for files %u, shaders %u, pictures %u",
-                               (unsigned)(us / 1000), (unsigned)(ran / 1000), MS(STOP_UPDATE), MS(STOP_RENDER), MS(STOP_SAVE), MS(STOP_COMMIT), MS(STOP_CHESTS), g_n[STOP_SOUND], MS(STOP_SOUND), g_n[STOP_LAND], MS(STOP_LAND), MS(STOP_THINGS), MS(STOP_GROUND), g_n[STOP_GROUND], MS(STOP_BUTTONS), MS(STOP_AHEAD), MS(STOP_INPUT), w[WAIT_FILES], w[WAIT_SHADERS], w[WAIT_TEXTURES]);
+        if (told++ < 300) LOGI("stop", "a picture took %u ms (this thread had a processor for %u of them): the world %u, drawing %u; in there: saving %u (to the card %u, portal chests %u), %u sounds read %u, %u parts of the world loaded %u, what stands in them %u, ground %u (%u built here), menus and buttons %u, beforehand for later pictures %u, fingers and keys given to the game %u, %u squares taken away %u, sunlight %u, %u lamps %u, finding a way %u; waiting for files %u, shaders %u, pictures %u",
+                               (unsigned)(us / 1000), (unsigned)(ran / 1000), MS(STOP_UPDATE), MS(STOP_RENDER), MS(STOP_SAVE), MS(STOP_COMMIT), MS(STOP_CHESTS), g_n[STOP_SOUND], MS(STOP_SOUND), g_n[STOP_LAND], MS(STOP_LAND), MS(STOP_THINGS), MS(STOP_GROUND), g_n[STOP_GROUND], MS(STOP_BUTTONS), MS(STOP_AHEAD), MS(STOP_INPUT), g_n[STOP_DIG], MS(STOP_DIG), MS(STOP_SUN), g_n[STOP_LIGHT], MS(STOP_LIGHT), MS(STOP_PATH), w[WAIT_FILES], w[WAIT_SHADERS], w[WAIT_TEXTURES]);
     }
     memset(g_us, 0, sizeof g_us); memset(g_n, 0, sizeof g_n);
     last = now;
@@ -65,7 +77,8 @@ void stops_picture(void) {
 void stops_setup(uintptr_t app) {
     if (plat_is_bench() && getenv("BH_STOP")) g_long_us = (uint32_t)atoi(getenv("BH_STOP")) * 1000;
     static const struct { uint32_t at; void *with, *original; const char *name; } hooks[] = { { SAVE, (void *)save, &g_save, "saveAll" }, { LAND, (void *)land, &g_land, "loadPhysicalBlock" }, { THINGS, (void *)things, &g_things, "loadDynamicObjects" },
-        { COMMIT, (void *)commit, &g_commit, "finishBulkTransaction" }, { CHESTS, (void *)chests, &g_chests, "saveAnyPendingDataToDisk" }, { SOUND, (void *)sound, &g_sound, "initWithFile" } };
+        { COMMIT, (void *)commit, &g_commit, "finishBulkTransaction" }, { CHESTS, (void *)chests, &g_chests, "saveAnyPendingDataToDisk" }, { SOUND, (void *)sound, &g_sound, "initWithFile" },
+        { DIG, (void *)dig, &g_dig, "removeTile" }, { PATH, (void *)path, &g_path, "updatePath" } };
     for (size_t i = 0; i < sizeof hooks / sizeof *hooks; i++) {
         const uint32_t *at = (const uint32_t *)(app + hooks[i].at);
         if ((at[0] & 0xffff4800u) != 0xe92d4800u || ((at[1] & 0xfffff000u) != 0xe28db000u && at[1] != 0xe1a0b00du)) { LOGW("stop", "%s is not the code expected (%08x %08x)", hooks[i].name, (unsigned)at[0], (unsigned)at[1]); continue; }

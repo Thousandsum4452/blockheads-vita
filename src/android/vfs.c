@@ -1,6 +1,7 @@
 // See vfs.h. The APK is a zip: its central directory (at the end) lists every member; pictures and sounds are stored as
 // they are, so reading them is a seek and a read. The few packed members in use are unpacked when opened.
 #include "vfs.h"
+#include "../../libs/libdeflate/libdeflate.h"
 #include "../core/log.h"
 #include "../core/waits.h"
 #include "../platform/platform.h"
@@ -254,6 +255,27 @@ void vfs_ahead(const char *norm) {
     e->mem = m; e->refs = 1; e->ahead = 1;
     pthread_mutex_unlock(&g_m);
 }
+// One that is packed: read and unpacked beside everything else, and given up again when it is closed for the first time.
+void vfs_ahead_once(const char *norm) {
+    pthread_mutex_lock(&g_m);
+    Entry *e = find(norm);
+    const bool take = e && !e->dir && e->packed && !e->mem && e->size && e->csize && locate(e);
+    pthread_mutex_unlock(&g_m);
+    if (!take) return;
+    int fd = -1;
+    size_t got = 0;
+    uint8_t *in = malloc(e->csize), *m = in ? memalign(4096, e->size) : NULL;
+    struct libdeflate_decompressor *d = m ? libdeflate_alloc_decompressor() : NULL;
+    const bool ok = d && vfs_raw(&fd, e->data, in, e->csize) && libdeflate_deflate_decompress(d, in, e->csize, m, e->size, &got) == LIBDEFLATE_SUCCESS && got == e->size;
+    if (d) libdeflate_free_decompressor(d);
+    if (fd >= 0) close(fd);
+    free(in);
+    pthread_mutex_lock(&g_m);
+    if (ok && !e->mem) { e->mem = m; e->refs = 1; e->ahead = 2; m = NULL; }
+    pthread_mutex_unlock(&g_m);
+    free(m);
+    LOGI("vfs", "%s: %s", norm, m || !ok ? "not read ahead" : "read ahead");
+}
 void vfs_ahead_end(void) {
     pthread_mutex_lock(&g_m);
     for (int i = 0; i < g_n; i++) if (g_e[i].ahead) { g_e[i].ahead = 0; release(&g_e[i]); }
@@ -276,7 +298,7 @@ int vfs_open(const char *norm) {
 int vfs_close(int fd) {
     pthread_mutex_lock(&g_m);
     Entry *e = g_open[fd - VFS_FD_BASE].e;
-    if (e) { if (g_open[fd - VFS_FD_BASE].held) release(e); g_open[fd - VFS_FD_BASE].e = NULL; }
+    if (e) { if (g_open[fd - VFS_FD_BASE].held) release(e); if (e->ahead == 2) { e->ahead = 0; release(e); } g_open[fd - VFS_FD_BASE].e = NULL; }
     pthread_mutex_unlock(&g_m);
     return e ? 0 : -1;
 }

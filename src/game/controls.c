@@ -7,6 +7,7 @@
 #include "camera.h"
 #include "creative.h"
 #include "focus.h"
+#include "graphics.h"
 #include "game.h"
 #include "map_save.h"
 #include "hud.h"
@@ -193,7 +194,7 @@ static void walk(void *world, void *ui, void *head, Dir d, bool able, float dt) 
     int finger = AT(int, dpad, DPad_touchIndex);
     const float *arrows = &AT(float, dpad, DPad_motionFractions);
     // A finger on the arrows: the game moves the view as far as he goes, so one who was out of the picture would stay out of it.
-    if (finger != OUR_FINGER && AT(char, dpad, DPad_currentlyInUse) && (arrows[0] || arrows[1]) && from_middle(world) > 1 && !YES(world, "followingBlockhead")) SEND(world, "setFollowingBlockhead:", 1);
+    if (finger != OUR_FINGER && AT(char, dpad, DPad_currentlyInUse) && (arrows[0] || arrows[1]) && from_middle(world) > 1 && !YES(world, "followingBlockhead")) camera_follow(world);
     if (!d.x && !d.y) {
         if (g_walking && finger == OUR_FINGER) arrows_set(dpad, false, 0, 0);
         g_walking = false;
@@ -210,7 +211,7 @@ static void walk(void *world, void *ui, void *head, Dir d, bool able, float dt) 
         AT(char, world, World_dpadDirectControlDisabled) = 0;
         if (YES(head, "hasActions")) SEND(head, "stopAllActions");        // what was asked for before is given up: the player takes over
         // The view follows. Without this the game only moves the view as far as he moves, and he ends up at its edge.
-        if (!YES(world, "followingBlockhead")) SEND(world, "setFollowingBlockhead:", 1);
+        if (!YES(world, "followingBlockhead")) camera_follow(world);
     }
     g_walking = true;
     if (!to_ladder(world, head, &d, g_head_at, dt)) d = helped(world, d, g_head_at, dt);
@@ -673,6 +674,7 @@ static void tick(void *controller) {
     s.head = s.wui ? SEND(SEND(s.world, "dynamicWorld"), "activeBlockhead") : NULL;
     __atomic_store_n(&g_in_world, s.ui != NULL, __ATOMIC_RELAXED);
     g_world = s.ui ? s.world : NULL;
+    camera_stay_tick(&s);
     hud_buttons(&s);
     g_scene = s;
     sky_tick(&s);
@@ -845,6 +847,7 @@ void controls_setup(uintptr_t app) {
     if (*(const uint32_t *)(app + 0x70567c) == 0xe92d4c10u) *(void **)&g_on_arrows = so_hook_arm_keep(app + 0x70567c, (void *)on_arrows); else LOGW("controls", "the arrows keep their large touch area");
     g_ok = g_pause_init && g_arrows_render && spots_setup(app);
     if (!camera_setup(app)) LOGW("camera", "no camera on the sticks");
+    graphics_use();
     if (g_ok) { bag_setup(app); focus_setup(); shop_setup(app); touch_buttons_setup(app); creative_setup(app); world_menu_setup(app); page_setup(app); away_setup(); sky_setup(app); hud_setup(app); menus_setup(app); game_aim(g_layout.fps == FPS_30 ? 30 : 60); }
     LOGI("controls", "sticks and buttons are %s", g_ok ? "ready" : "off");
 }

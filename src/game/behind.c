@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-bool g_behind_off;
+bool g_behind_off, g_cover_off;
 uintptr_t g_behind_from_next, g_behind_end_next, g_behind_show_next;       // where the game's code goes on (patches.S)
 extern void behind_from(void), behind_end(void), behind_show(void);
 static void (*g_array_on)(unsigned), (*g_off)(unsigned), (*g_unit)(unsigned);                 // the game's own way to these
@@ -33,8 +33,15 @@ static bool g_both;
 extern bool g_tape_takes_all;                    // the new shape of the ground, too: that is the picture that matters most
 static void bench_step(GqWord which) { bench_same_picture((int)which); }
 
+static bool no_cover(void) {                     // the bench, BH_NOCOVER=1: never; 2: only in every second picture, so that two in a row can be compared
+    static int is = -1;
+    static unsigned n;
+    if (is < 0) is = plat_is_bench() && getenv("BH_NOCOVER") ? atoi(getenv("BH_NOCOVER")) : 0;
+    return g_cover_off || is == 1 || (is == 2 && (++n & 1));
+}
 __attribute__((used)) void behind_from_c(void) {                          // before the sky, instead of its first call
     if (g_sky) { gq_tape_drop(g_sky); g_sky = NULL; }                      // cannot be: nobody showed the last one
+    if (!no_cover()) ui_before_world();
     if (!g_behind_off && gq_on() && !gq_tape_runs()) { still_forget(); g_runs = gq_tape_begin(ROOM); }
     g_array_on(0);
 }

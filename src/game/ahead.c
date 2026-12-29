@@ -51,6 +51,7 @@ static bool load(void *world, Part *p, int x, int y) {                      // o
     pop(pool);
     return p->squares != NULL;
 }
+bool ahead_load(void *world, void *part, int x, int y) { return load(world, part, x, y); }
 void ahead_tick(void *controller) {
     static int missing = -1;
     static void *seen;

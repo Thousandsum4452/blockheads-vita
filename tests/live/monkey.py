@@ -4,7 +4,16 @@ import random,sys,time,re
 fifo,log,secs,seed=sys.argv[1],sys.argv[2],float(sys.argv[3]),int(sys.argv[4])
 R=random.Random(seed); hist=open(log+'.monkey','w')
 B=dict(X=1,O=2,Sq=4,Tr=8,L=16,R=32,St=64,Se=128,up=256,down=512,left=1024,right=2048)
+PAD=float(__import__('os').environ.get('MONKEY_PAD','0'))                # so often a gesture (only where the bench knows them)
+def pad():
+    g=R.choices([1,2,3,4,5,6,7,8,9],[4,3,3,1,8,4,3,2,1])[0]
+    if g in (5,6): return f"0:g{g},{R.uniform(-.3,.3):.2f},{R.uniform(-.5,.5):.2f},{R.choice([5,12,30])}"
+    if g==7: return f"0:g7,{R.choice([.3,.5,2,3])}"
+    if g==8: return f"0:g8,{R.random():.2f},{R.random():.2f}"
+    if g==9: return f"0:g9,{R.random():.2f},{R.random():.2f},{R.choice([20,90])}"
+    return f"0:g{g}"
 def step():
+    if PAD and R.random()<PAD: return pad()+f";0:w{R.choice([1,4,10])}"
     k=R.random()
     if k<.62:
         b=R.choices(list(B),[14,7,2,5,3,3,3,2,12,14,8,8])[0]; m=B[b]

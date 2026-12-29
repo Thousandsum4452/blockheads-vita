@@ -189,6 +189,8 @@ static bool pieces_ahead(void *world) {          // called with every picture un
     return g_list > LISTS || g_calls > 300;
 }
 
+static bool g_hurry;
+void autosave_hurry(void) { __atomic_store_n(&g_hurry, true, __ATOMIC_RELEASE); }
 void autosave_tick(void *controller) {
     static void *seen;
     static uint32_t saved, settled;              // when it was last asked to save; the input that save came after
@@ -207,6 +209,14 @@ void autosave_tick(void *controller) {
     int *counter = (int *)(void *)((char *)world + *g_counter);
     if (*counter > NEVER) return;                // asked already; the world takes it with its next step, after a pause for example
     if (g_asked) { g_asked = false; pack_forget(); }
+    if (__atomic_exchange_n(&g_hurry, false, __ATOMIC_ACQ_REL)) {              // at once: one longer picture, instead of a few milliseconds in many
+        if (t - saved < 500) return;
+        with_light(world);
+        pack_forget();
+        LOGI("save", "the PS button: the world is saved at once (%u ms since the last time)", t - saved);
+        g_step = NOT_YET; g_asked = true; *counter = NEVER + 1; saved = t; settled = input;
+        return;
+    }
     const uint32_t idle = since(input, t);
     bool playing = idle < RESTING_MS;
     if (t - saved < (playing ? g_autosave_ms : RESTING_MS) && !(input != settled && idle > SETTLED_MS && t - saved > 6000) && !(g_more_waits && t - saved > 12000) && !g_hud_save) return;

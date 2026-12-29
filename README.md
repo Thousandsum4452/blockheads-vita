@@ -6,7 +6,7 @@ Play **your own copy** of The Blockheads on a PS Vita. Fully offline, single pla
 
 The game itself is not in this app: you bring your own APK of the Android version, 1.7.6.
 
-> **This is an early version.** Make a backup of your worlds before you install a new one (every world has a BACKUP button). 0.11.2 was tried on a real Vita by its maker. Most places run at 57 to 60 pictures a second; very busy places in a very large world can be slower. Opening a sign or a chest, or flying fast into new ground, can still stop the picture for a moment.
+> **This is an early version.** Make a backup of your worlds before you install a new one (every world has a BACKUP button). 0.12.4 was tried on a real Vita by its maker. Most places run at 57 to 60 pictures a second; very busy places in a very large world can be slower. Opening a sign or a chest, or flying fast into new ground, can still stop the picture for a moment.
 
 - Everything works **with buttons alone**, and everything works **with touch alone**. The bottom of the screen says what each button does.
 - The camera on the right stick, a map, and L / R for your items.
@@ -168,6 +168,7 @@ Names and signs are typed with the Vita's own keyboard. On a sign Enter begins a
 - **Right stick** (and the left one, and the D-pad): walk, move the marker, **move the camera**, or nothing.
 - **Stick speed**: a slider from 1 to 10 for the camera, the map and a marker that is moved with a stick. Left and right move it, or a finger.
 - **Camera back**: when he walks (standard), or at once, as soon as you let go of the stick.
+- **Camera stays** (page Options, off at first): when you look away from him and send him to a bed, a workbench or any other work far away, the camera stays where you left it. A window that opens is still shown completely. Walk, and the camera follows him again.
 - **Hold Triangle**: the player menu, or nothing.
 - **Other character**: hold L or R (standard), L / R while the player menu is open, both, or off.
 
@@ -196,7 +197,8 @@ A world with the game's own custom rules has one button more in Options: **Custo
 
 ## Small helps
 
-- **Info line** (Controls, Options): the clock and the battery, where you are and the way to the portal, or the pictures a second.
+- **Info line** (Video options): the clock and the battery, where you are and the way to the portal, or the pictures a second.
+- **Menu clock** (Video options, off at first): the time, the battery, or both, on a small tab on top of the player menu.
 - **Button hints**, **Auto**: they go away after a moment and come back when something changes.
 - When the battery is nearly empty (10 percent, and again at 5) the world is saved at once, and it says so.
 
@@ -225,13 +227,19 @@ Somebody who only meditates does not count, as on the phone.
 Pause menu, **Options**, **Video options**, or the wheel in the main menu.
 
 - **Classic look**: the small pictures of the first version of the game. Switched off inside a world, the new pictures come when you are back in the main menu.
-- **FPS**: 60 (as many as the Vita manages) or 30. **Save battery** slows the processor down when the game does not need all of it.
+- **Save battery** slows the processor down when the game does not need all of it.
 - **Film camera** and **No HUD**: see *Filming*.
 
-**Picture**:
+**Graphics...** has a page of its own. The world beside it changes at once, so you can compare.
 
-- **Auto** (standard): as sharp as the screen can show. In a world that is too much for the graphics chip it gets a little less sharp, and sharp again when there is room.
-- **Sharpest**, **Faster**, **Fastest**: always 960x544, 720x408 or 640x368. It changes at once, so you can compare.
+| Preset | What it does |
+| --- | --- |
+| **Auto** (standard) | Everything on. In a place that is too much for the graphics chip it goes down step by step, and up again when there is room |
+| **High** | Everything on, always |
+| **Medium** | Sharp, without the small bumps on the blocks and without the dark edges of the screen |
+| **Low** | A smaller picture and no extras, for the heaviest worlds |
+| **Battery** | A sharp picture without the extras, at 30 pictures a second |
+| **My own** | Comes by itself when you change one of the things below it: Picture, FPS, Block detail, Lamp glow, Clouds, Dark edges |
 
 ## Settings
 

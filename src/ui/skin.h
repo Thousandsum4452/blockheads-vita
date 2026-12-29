@@ -17,6 +17,7 @@ void skin_close(void);
 void skin_begin(void);
 bool skin_end(void);                             // false: paint it all once more (the sheet was full)
 void skin_show(void);
+bool skin_cover(float to[4]);                    // x, y, width, height of what a large window hides completely; false: nothing
 int skin_count(void);                            // how many pieces are on the list
 void skin_squeeze(float x, float y, float w, float h, float scale);       // what follows is that much smaller, around the middle of that place; 1: as it is
 void skin_box(float x, float y, float w, float h, uint32_t argb);

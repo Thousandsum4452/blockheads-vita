@@ -2,6 +2,31 @@
 
 Every version up to 0.9.0 was made in three days, 22 to 24 December 2026.
 
+## 0.12.4
+
+Graphics (0.12.4)
+- A page of its own in Video options, with presets: Auto, High, Medium, Low, Battery (sharp, no extras, 30 pictures a second) and My own. Picture size, FPS, block detail, lamp glow, clouds and dark edges can each be set.
+
+Camera (0.12.4)
+- **Camera stays**, a switch in Controls, Options: send him to bed, to a workbench or to other work far away, and the camera stays where you left it.
+
+Smoother
+- New ground is made ready before it comes into view, on another processor. (0.12.4)
+- The dark of places you have not explored is drawn with a few large shapes instead of thousands of small ones. (0.12.4)
+- Digging near the edge of what you have explored no longer stops the picture for each square. (0.12.0)
+- The world behind an open menu is no longer drawn where nobody sees it. (0.12.3)
+- The big map opens without a stop: its pictures are read a few at a time. (0.12.2)
+- A world that was opened once opens quicker the next time, above all a wide one. (0.12.3)
+- The sky is only painted where you can see it: that was switched off on real Vitas by a wrong test. (0.12.0)
+
+Small helps
+- Pressing the PS button saves at once. (0.12.3)
+- **Menu clock**: the time and the battery on top of the player menu, off at first. (0.12.0)
+- The info line has moved from Controls to Video options. (0.12.0)
+- The worlds folder also finds worlds in folders inside folders, and zips in a folder. (0.12.3)
+
+The first start after this update takes longer: three new effects are prepared, once. If something behind a menu looks wrong, add the line `behindmenu=draw` to `ux0:data/blockheads/settings.txt` and tell us.
+
 ## 0.11.4
 
 Smoother in large bases

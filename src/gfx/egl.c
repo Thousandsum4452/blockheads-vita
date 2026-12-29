@@ -1,5 +1,6 @@
 // The few EGL calls the game makes itself. There is one drawing context and it is always current.
 #include "egl.h"
+#include "pairs.h"
 #include "queue.h"
 #include "still.h"
 #include "../game/controls.h"
@@ -19,6 +20,7 @@ int egl_swap(void) {
     if (g_show_picture) gq_swap(g_show_picture);
     game_swap_took(plat_us() - t);
     if (g_picture_done) g_picture_done();
+    gfx_parts_picture();
     return 1;
 }
 static void *one(void) { return (void *)0x1001; }

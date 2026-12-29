@@ -4,6 +4,7 @@
 #include "effects.h"
 #include "lean.h"
 #include "measure.h"
+#include "pairs.h"
 #include "../game/behind.h"
 #include "queue.h"
 #include "turn.h"
@@ -66,7 +67,10 @@ void gfx_show(void) {
     static uint64_t again;
     static bool empty;
     uint64_t t = plat_us();
-    if (picture_size()) { g_chip_ms = 0; empty = false; again = t + 1500000; }                // measured afresh
+    static int parts = 15;
+    const bool other = parts != gfx_parts_now();
+    parts = gfx_parts_now();
+    if (picture_size() || other) { g_chip_ms = 0; empty = false; again = t + 1500000; }                // measured afresh
     vglSwapBuffers(plat_keyboard_on());          // the Vita's keyboard is drawn on top
     if (empty) { glFinish(); g_chip_ms = (float)(plat_us() - t) / 1000.0f; empty = false; again = t + 20000000; }
     else if (t > again) { if (again) { glFinish(); empty = true; } else again = t + 12000000; }
@@ -124,6 +128,7 @@ static void shader_source(GLuint sh, GLsizei n, const GLchar *const *src, const 
     if (!s) { glShaderSource(sh, n, src, len); return; }
     for (int i = 0; i < n; i++) { size_t l = len && len[i] >= 0 ? (size_t)len[i] : strlen(src[i]); memcpy(p, src[i], l); p += l; }
     *p = 0;
+    pair_shader(sh, s);
     char *lean = lean_for(s);                    // ours, when it could be made (lean.h)
     if (lean) { free(s); s = lean; }
     if (strstr(s, g_shader_fixes[0].find))
@@ -132,6 +137,19 @@ static void shader_source(GLuint sh, GLsizei n, const GLchar *const *src, const 
     const GLchar *one = s;
     glShaderSource(sh, 1, &one, NULL);
     free(s);
+}
+static unsigned simple_program(unsigned like, const char *vertex, const char *fragment) {              // for pairs.c
+    static const char *const arrays[] = { "position", "texCoord", "other", "paintColor", "normal" };
+    const GLchar *const text[2] = { vertex, fragment };
+    const GLuint part[2] = { glCreateShader(GL_VERTEX_SHADER), glCreateShader(GL_FRAGMENT_SHADER) }, p = glCreateProgram();
+    GLint ok = 0;
+    for (int i = 0; i < 2; i++) { glShaderSource(part[i], 1, &text[i], NULL); glCompileShader(part[i]); glAttachShader(p, part[i]); }
+    for (size_t i = 0; i < sizeof arrays / sizeof *arrays; i++) { const int at = glGetAttribLocation(like, arrays[i]); if (at >= 0) glBindAttribLocation(p, (GLuint)at, arrays[i]); }
+    glLinkProgram(p);
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    for (int i = 0; i < 2; i++) glDeleteShader(part[i]);
+    if (!ok) glDeleteProgram(p);
+    return ok ? p : 0;
 }
 static void link_program(GLuint p) {             // vitaGL compiles both parts here, or takes them from the card
     uint64_t t = plat_ms();
@@ -145,6 +163,7 @@ static void link_program(GLuint p) {             // vitaGL compiles both parts h
     if (!ok) LOGE("gl", "shader program %u could not be made (%u ms)", p, ms);
     else if (ms > 60) LOGI("gl", "shader program %u made in %u ms", p, ms);
     else LOGD("gl", "shader program %u ready in %u ms", p, ms);
+    if (ok) pair_linked(p, simple_program);
     if (g_gfx_programs) g_gfx_programs(g_linked);
 }
 // All of the game's effects, once per installation, before its first picture (effects.h). The compiler works on this thread, as it does when the

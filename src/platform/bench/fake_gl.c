@@ -141,6 +141,7 @@ void glGetIntegerv(unsigned p, int *v) {
 void glGetProgramiv(unsigned p, unsigned n, int *v) { (void)p; *v = (n == 0x8B82 || n == 0x8B83) ? 1 : 0; }   // LINK/VALIDATE_STATUS
 void glGetShaderiv(unsigned s, unsigned n, int *v) { (void)s; *v = n == 0x8B81 ? 1 : 0; }                      // COMPILE_STATUS
 int glGetUniformLocation(unsigned p, const char *n) { (void)p; (void)n; return (int)(g_next_name++ & 0xffff); }
+void glGetAttachedShaders(unsigned p, int most, int *n, unsigned *to) { (void)p; (void)most; (void)to; *n = 0; }
 void glLineWidth(float w) { (void)w; }
 void glLinkProgram(unsigned p) { (void)p; }
 static unsigned char g_map_buf[4 << 20];

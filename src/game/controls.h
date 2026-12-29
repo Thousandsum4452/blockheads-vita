@@ -32,14 +32,15 @@ typedef enum { DRAW_GOLD, DRAW_ALL, DRAW_COUNT } Draw;                       // 
 typedef enum { REST_ONE, REST_FIVE, REST_NEVER, REST_COUNT } Rest;           // after how many minutes without a touch or a button the game pauses itself
 typedef enum { FPS_AUTO, FPS_60, FPS_30, FPS_COUNT } Fps;
 typedef enum { INFO_OFF, INFO_CLOCK, INFO_PLACE, INFO_FPS, INFO_ALL, INFO_COUNT } Info;            // a small line at the top (info.c)
+typedef enum { TAB_OFF, TAB_CLOCK, TAB_BATTERY, TAB_BOTH, TAB_COUNT } Tab;                      // at the top of the player menu (hud.c)
 typedef enum { STORE_ALL, STORE_SAME, STORE_COUNT } Store;                 // "store all": all that is in the baskets, or only what the chest already has some of
-typedef struct { uint8_t button[PAD_BUTTONS], dir[DIR_COUNT], arrows, hints, loud, picture, crystals, page, heads, touches, back, speed, draw, rest, see, fps, battery, nohud, film, info, store; } Layout;
+typedef struct { uint8_t button[PAD_BUTTONS], dir[DIR_COUNT], arrows, hints, loud, picture, crystals, page, heads, touches, back, speed, draw, rest, see, fps, battery, nohud, film, info, store, tab, graphics, shine, glow, clouds, edges, stay; } Layout;                       // graphics to edges: graphics.h; stay: the camera waits where he left it (camera.c)
 extern Layout g_layout;
 void layout_default(void);
 void layout_first(int fps, bool battery);         // before layout_load(): from settings.txt
 void layout_load(void);                          // <data folder>/controls.txt
 void layout_save(void);
-const char *layout_button_name(int i), *layout_dir_name(int i), *layout_action_text(int action), *layout_move_text(int move), *layout_arrows_text(int a), *layout_hints_text(int h), *layout_loud_text(int l), *layout_picture_text(int p), *layout_crystals_text(int c), *layout_page_text(int p), *layout_heads_text(int h), *layout_touches_text(int t), *layout_back_text(int b), *layout_draw_text(int d), *layout_rest_text(int r), *layout_see_text(int s), *layout_fps_text(int f), *layout_info_text(int i);
+const char *layout_button_name(int i), *layout_dir_name(int i), *layout_action_text(int action), *layout_move_text(int move), *layout_arrows_text(int a), *layout_hints_text(int h), *layout_loud_text(int l), *layout_picture_text(int p), *layout_graphics_text(int g), *layout_crystals_text(int c), *layout_page_text(int p), *layout_heads_text(int h), *layout_touches_text(int t), *layout_back_text(int b), *layout_draw_text(int d), *layout_rest_text(int r), *layout_see_text(int s), *layout_fps_text(int f), *layout_info_text(int i), *layout_tab_text(int t);
 
 // ---- on the game's main thread ------------------------------------------------------------------------------------------
 void controls_setup(uintptr_t app);              // after linking: finds the game's fields, turns "View achievements" into "Controls"

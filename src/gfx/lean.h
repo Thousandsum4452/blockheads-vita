@@ -10,4 +10,9 @@ int lean_find(const char *name);                 // which one of ours belongs to
 char *lean_text(int which, const char *text, bool fragment);               // to be freed; NULL: the text is not the one we know
 void lean_allow(int which);                      // it could be made: from now on it is used
 char *lean_for(const char *text);                // what the game wants to use: ours in its place, or NULL. To be freed
+char *lean_simple(int which, const char *text, bool fragment);             // the same without rough and shining blocks; NULL: this one has no such version
+bool lean_has_simple(int which);
+void lean_allow_simple(int which);
+bool lean_simple_allowed(int which);
+int lean_which(const char *text, bool *fragment);                          // which effect this is a half of; -1: none of ours
 extern const char *const lean_sums;              // the calculations, for vitaGL to put before each text that uses them

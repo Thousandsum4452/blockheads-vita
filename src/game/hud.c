@@ -1,10 +1,12 @@
 // See hud.h. Main thread only.
 #include "hud.h"
 #include "camera.h"
+#include "page.h"
 #include "spots.h"
 #include "../core/log.h"
 #include "../loader/so_loader.h"
 #include "../platform/platform.h"
+#include "../ui/tab_back.h"
 #include "../ui/ui.h"
 #include <math.h>
 #include <stdio.h>
@@ -117,11 +119,52 @@ void hud_tick(const Scene *s, bool playing) {
     }
 }
 
+// ---- the clock and the battery on top of the player menu ------------------------------------------------------------------------------------
+#define TAB_W 196
+#define TAB_ABOVE 25                             // the pencil's button is so far below it
+static void tab_draw(void) {
+    static uint32_t px[TAB_W * TAB_H];
+    static int shown = -1;
+    float x = 0, y = 0;
+    if (!g_layout.tab || !page_top(&x, &y)) return;
+    static bool told;
+    if (!told) { told = true; LOGD("hud", "the page: middle %.1f, pen %.1f", (double)x, (double)y); }
+    const int64_t m = (plat_realtime_us() / 1000000 + plat_utc_offset_s()) / 60 % 1440;
+    const int left = plat_battery(), full = left < 0 ? 0 : left > 100 ? 100 : left, is = (int)m * 2048 + full * 16 + plat_charging() * 8 + g_layout.tab;
+    const bool changed = is != shown;
+    if (changed) {
+        shown = is;
+        memset(px, 0, sizeof px);
+        ui_paint_on(px, TAB_W, TAB_H);
+        for (int j = 0; j < TAB_H; j++) {
+            for (int i = 0; i < TAB_CAP; i++) { ui_box((float)i, (float)j, 1, 1, g_tab_left[j][i]); ui_box((float)(TAB_W - TAB_CAP + i), (float)j, 1, 1, g_tab_right[j][i]); }
+            ui_box(TAB_CAP, (float)j, TAB_W - 2 * TAB_CAP, 1, g_tab_mid[j]);
+        }
+        char clock[16], charge[16];
+        snprintf(clock, sizeof clock, "%02d:%02d", (int)(m / 60), (int)(m % 60)); snprintf(charge, sizeof charge, "%d%%", full);
+        const bool c = g_layout.tab != TAB_BATTERY, b = g_layout.tab != TAB_CLOCK;
+        const float size = 18, cw = c ? ui_text_width(clock, size) : 0, bw = b ? 29 + ui_text_width(charge, size) : 0;
+        float at = (TAB_W - cw - bw - (c && b ? 18 : 0)) / 2;
+        #define WORD(t, w) { ui_text(at + 1, 1, (w) + 4, TAB_H, t, size, 0, 0xc0000000u); ui_text(at, 0, (w) + 4, TAB_H, t, size, 0, 0xffffffffu); }
+        if (c) { WORD(clock, cw) at += cw + 18; }
+        if (b) {                                 // a battery with so much in it
+            const uint32_t color = plat_charging() ? 0xff50d8ffu : full <= 10 ? 0xffff4030u : full <= 25 ? 0xffffc030u : 0xff50e060u;
+            ui_box(at, 8, 22, 12, 0xffffffffu); ui_box(at + 22, 11, 2, 6, 0xffffffffu); ui_box(at + 2, 10, 18, 8, 0xff081230u);
+            ui_box(at + 2, 10, 18 * (float)(full < 6 ? 6 : full) / 100, 8, color);
+            at += 29;
+            WORD(charge, bw)
+        }
+        ui_paint_on(NULL, 0, 0);
+    }
+    overlay_picture(OVERLAY_TAB, px, TAB_W, TAB_H, roundf(x - TAB_W / 2), fmaxf(0, roundf(y) - TAB_ABOVE), 1, changed);
+}
+
 #define INFO_W 640
 #define INFO_H 24
 void hud_draw(void) {
     static uint32_t px[INFO_W * INFO_H];
     static char shown[96];
+    tab_draw();
     if (!g_info[0] || !g_playing || hud_hidden()) return;
     bool changed = false;
     if (strcmp(shown, g_info)) {

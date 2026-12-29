@@ -23,10 +23,12 @@ extern void fake_gl_alive(void) __attribute__((weak));
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 #include <time.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include "../src/gfx/pairs.h"
 extern const SymEntry g_gl_state_syms[], g_gl_syms[], g_gl_more_syms[], g_gl_bench_syms[];
 unsigned long g_swaps;
 unsigned long g_shot_now;
@@ -177,15 +179,17 @@ int main(int argc, char **argv) {
     g_show_picture = nothing_to_show;
 #endif
     sym_override_table(g_gl_bench_syms);
+    sym_override_table(g_pair_syms);
     { extern void same_setup(void); same_setup(); }
     jni_init();
-    if (gq_wanted()) gq_setup((const SymEntry *const[]){ g_gl_syms, g_gl_more_syms, g_gl_bench_syms }, 3, (const SymEntry *const[]){ g_gl_state_syms }, 1);
+    if (gq_wanted()) gq_setup((const SymEntry *const[]){ g_gl_syms, g_gl_more_syms, g_gl_bench_syms, g_pair_syms }, 4, (const SymEntry *const[]){ g_gl_state_syms }, 1);
 #ifdef REAL_GL
     g_game_on_main_thread = real_gl_start;
 #else
     g_game_on_main_thread = start_queue;
 #endif
     java_configure(&(JavaConfig){ 960, 544, "en", "US" });
+    if (getenv("BH_PROF_START")) { extern void bench_profile_start(void); bench_profile_start(); }            // the profile begins before the libraries do; with BH_PROF=900
     if (!game_load(&(GameSetup){ argv[1], 960, 544, getenv("BH_FPS") ? atoi(getenv("BH_FPS")) : 0 })) { log_flush(); return 1; }
     printf("ALL LIBRARIES STARTED\n");
     if (getenv("BH_PREPARE")) {                  // BH_PREPARE=NAME: the effects are made ahead (src/gfx/effects.c), only counted here; at the one called NAME the app stops
@@ -237,7 +241,7 @@ int main(int argc, char **argv) {
 #endif
             { Parts q = parts_use(); printf("      a picture: update %.1f ms, render %.1f ms, of that %.1f ms in %u draws\n", (double)q.update_ms, (double)q.render_ms, (double)q.draws_ms, q.draws); }
             { extern void still_table(unsigned *, unsigned *, unsigned *); unsigned a, b, c; still_table(&a, &b, &c); printf("      table of pieces: %u, at most %u, no room %u times\n", a, b, c); }
-            { GroundUse u = ground_use(); printf("      ground: %u built, %u of them aside, %u had not changed\n", u.built, u.aside, u.spared); }
+            { GroundUse u = ground_use(); printf("      ground: %u built, %u of them aside (%u before they were in view, %u of them only just), %u had not changed; not aside: map %u, new %u, neighbour %u, things %u; sides of the dark %u, now %u\n", u.built, u.aside, u.early, u.waited, u.spared, u.why[0], u.why[1], u.why[2], u.why[3], u.dark_was, u.dark_is); }
             { StillUse u = still_use(); if (g_swaps > was_n) printf("      a picture: %lu KB of geometry sent, %lu KB not; %u pieces kept, %u KB\n", u.sent_kb / (g_swaps - was_n), u.saved_kb / (g_swaps - was_n), u.pieces, u.kb); }
             was_v = g_fake_gl.vertices; was_i = g_fake_gl.indices; was_d = g_fake_gl.draws;
             was_n = g_swaps; was_us = g_cpu_us; was_all = all;

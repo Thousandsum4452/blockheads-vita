@@ -736,6 +736,7 @@ static void show_tree(const View *v, int depth) {
 }
 
 void ui_draw(void) {
+    overlay_uncover();
     pthread_mutex_lock(&g_m);
     bool changed = g_dirty;
     if (changed) {
@@ -765,6 +766,9 @@ void ui_draw(void) {
     if (g_skin) { skin_show(); if (ours) menu_glow(); }
     pthread_mutex_unlock(&g_m);
 }
+// Behind a large menu nobody sees the world. Before the world is drawn, the place of the menu gets a depth in front of everything, and the graphics
+// chip leaves out what lies behind it. (The world behind the wide menus cost a third of a picture's time: 53 pictures a second instead of 60.)
+void ui_before_world(void) { float r[4]; if (g_skin && skin_cover(r)) overlay_cover(r[0], r[1], r[2], r[3]); }
 bool ui_visible(void) { return g_visible || g_skin; }
 
 #define UI "com/apportable/ui/"

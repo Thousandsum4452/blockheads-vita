@@ -24,6 +24,7 @@ static inline bool vfs_is_fd(int fd) { return fd >= VFS_FD_BASE && fd < VFS_FD_B
 // of all of them back (what is open keeps its own until it is closed).
 void vfs_ahead(const char *norm);
 void vfs_ahead_end(void);
+void vfs_ahead_once(const char *norm);           // the same for a packed one, given up when it is closed for the first time
 int vfs_open(const char *norm);                  // a descriptor or -1
 int vfs_close(int fd);
 int vfs_read(int fd, void *buf, size_t n);

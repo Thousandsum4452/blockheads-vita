@@ -16,7 +16,9 @@
 #include "photo.h"
 #include "faster.h"
 #include "noise.h"
+#include "shape.h"
 #include "light.h"
+#include "sun.h"
 #include "parts.h"
 #include "things.h"
 #include "libs.h"
@@ -266,7 +268,7 @@ bool game_load(const GameSetup *s) {
     hook_files(g_mod[0]);
     patches_apply();
     speed_setup();
-    for (int i = 0; i < NLIBS; i++) if (!strcmp(g_libs[i], "Application")) { controls_setup(g_mod[i]->base); parts_setup(g_mod[i]->base); fast_png_setup(g_mod[i]->base); trim_setup(g_mod[i]->base); behind_setup(g_mod[i]->base); kept_setup(g_mod[i]->base); autosave_setup(g_mod[i]->base); farewell_setup(g_mod[i]->base); photo_setup(g_mod[i]->base); if (!getenv("BH_NOFAST")) { faster_setup(g_mod[i]->base); noise_setup(g_mod[i]->base); light_setup(g_mod[i]->base); things_setup(g_mod[i]->base); names_setup(g_mod[i]->base); stretch_setup(g_mod[i]->base); pack_setup(g_mod[i]->base); stops_setup(g_mod[i]->base); } }
+    for (int i = 0; i < NLIBS; i++) if (!strcmp(g_libs[i], "Application")) { controls_setup(g_mod[i]->base); parts_setup(g_mod[i]->base); fast_png_setup(g_mod[i]->base); trim_setup(g_mod[i]->base); behind_setup(g_mod[i]->base); kept_setup(g_mod[i]->base); autosave_setup(g_mod[i]->base); farewell_setup(g_mod[i]->base); photo_setup(g_mod[i]->base); if (!getenv("BH_NOFAST")) { faster_setup(g_mod[i]->base); noise_setup(g_mod[i]->base); shape_setup(g_mod[i]->base); light_setup(g_mod[i]->base); sun_setup(g_mod[i]->base); things_setup(g_mod[i]->base); names_setup(g_mod[i]->base); stretch_setup(g_mod[i]->base); pack_setup(g_mod[i]->base); stops_setup(g_mod[i]->base); } }
     set_environment();
     return start_main_thread();
 }

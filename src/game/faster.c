@@ -51,7 +51,9 @@ static void *square_at(int x, int y, Part *parts, void *world) {          // til
 static char *(*g_load)(Square, void *);
 static char *load_part(Square at, void *world) {                          // loadBlockAtMacroPos: from the card when it is not there yet
     const Part *p = part_at(at.x, at.y, *(Part *const *)((const char *)world + g_parts), world);
-    return !p ? NULL : p->ground && !p->b ? p->ground : g_load(at, world);
+    if (!p) return NULL;
+    if (p->ground && !p->b) return p->ground;
+    return ground_is_copy(world) ? p->ground ? p->ground : ground_nothing() : g_load(at, world);
 }
 static void *square_loaded(int x, int y, void *world) {                   // tileAtWorldPositionLoaded
     if ((unsigned)y >= HIGH) return NULL;

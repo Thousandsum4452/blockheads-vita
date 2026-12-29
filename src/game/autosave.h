@@ -7,6 +7,7 @@
 #include <stdint.h>
 void autosave_setup(uintptr_t app);              // after linking
 void autosave_tick(void *view_controller);       // on the game's main thread, 60 times a second
+void autosave_hurry(void);                       // everything, with the next picture: the PS button was pressed; any thread
 void autosave_input(void);                       // the player did something; any thread
 uint32_t autosave_idle_ms(void);                 // how long ago that was
 bool autosave_busy(void);                        // pieces of a save are being written, a few with every picture

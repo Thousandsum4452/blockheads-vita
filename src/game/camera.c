@@ -31,13 +31,38 @@ static void set_translation(void *world, void *cmd, uint32_t x, uint32_t y) {   
     drawn[1] = whole(at[1], BLOCK * __atomic_load_n(&g_h, __ATOMIC_RELAXED) / 544 / zoom);
 }
 
+// ---- the camera stays ---------------------------------------------------------------------------------------------------
+// The game takes the view back to him for many things he is told to do: go to bed, craft, get on something. Whoever gives him a list of jobs in a
+// far place has to find that place again each time. With the switch CAMERA STAYS the view waits where the player left it. A window that opens is
+// still shown, wherever it is, or nobody could use it; when it closes, the view goes back to where it was.
+static bool g_free, g_ours;                      // the player has looked away, and nobody asked for him since; a call of our own
+static float g_free_at[2];
+static struct { bool waits, shown; float x, y; } g_window;                 // a window wants the view: the next tick knows whether it is one that has to be seen
+static void *g_whom;                             // the Blockhead of the last tick
+static bool stays(void) { return g_layout.stay && g_free && !g_ours; }
+static void hold_view(void *world) {             // after the game chose another goal: not now
+    const float *goal = &AT(float, world, World_translationGoal);
+    if (AT(char, world, World_translatingToGoal)) { g_window.waits = true; g_window.x = goal[0]; g_window.y = goal[1]; }
+    AT(char, world, World_translatingToGoal) = 0;
+    AT(char, world, World_followingBlockhead) = 0;
+}
+static void (*g_set_follow)(void *, void *, int);
+static void set_follow(void *world, void *cmd, int yes) {                  // -[World setFollowingBlockhead:]
+    if ((char)yes && stays()) {
+        void *head = SEND(SEND(world, "dynamicWorld"), "activeBlockhead");
+        if (head == g_whom) { LOGD("camera", "the view stays"); return; }
+        g_free = false;                          // he chose another one
+    }
+    g_set_follow(world, cmd, yes);
+}
+
 // ---- windows ---------------------------------------------------------------------------------------------------------------
 // A window such as a workbench's stands in the world, above its bench, and the game moves the view until it is on the screen. On a wide
 // screen it wants half a block of room above and below. A workbench's window has 320 of our 340 points: with that room it does not fit, and
 // the view went to where the bottom was right and the top, with the things to choose from, was cut off. Tall windows are put in the middle now.
 static void (*g_show_window)(void *, void *, uint32_t, uint32_t, uint32_t, uint32_t);
 static float float_from(uint32_t v) { union { uint32_t u; float f; } x = { v }; return x.f; }
-static void show_window(void *world, void *cmd, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {                                   // -[World zoomUIToOnscreen:dimensions:]
+static void show_it(void *world, void *cmd, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     g_show_window(world, cmd, x, y, w, h);
     const float *window = AT(const float *, world, World_windowInfo), zoom = (float)AT(double, world, World_pinchScale), tall = float_from(h);
     float *goal = &AT(float, world, World_translationGoal);
@@ -55,13 +80,19 @@ static void show_window(void *world, void *cmd, uint32_t x, uint32_t y, uint32_t
     AT(char, world, World_followingBlockhead) = 0;
 }
 
+static void show_window(void *world, void *cmd, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {                                   // -[World zoomUIToOnscreen:dimensions:]
+    show_it(world, cmd, x, y, w, h);
+    if (stays()) hold_view(world);
+}
+
 // A tap in a window makes the game move the view to the window's middle: a tall one was cut off again, by the finger that wanted to use it.
 static void (*g_zoom_to)(void *, void *, uint32_t, uint32_t);
 static void zoom_to(void *world, void *cmd, uint32_t x, uint32_t y) {      // -[World zoomToPoint:]
     uint32_t size[2];
     const float at[2] = { float_from(x), float_from(y) };
     g_zoom_to(world, cmd, x, y);
-    if (focus_window_size(AT(void *, world, World_uiManager), (float)AT(double, world, World_pinchScale), at, size)) show_window(world, cmd, x, y, size[0], size[1]);
+    if (focus_window_size(AT(void *, world, World_uiManager), (float)AT(double, world, World_pinchScale), at, size)) show_it(world, cmd, x, y, size[0], size[1]);
+    if (stays()) hold_view(world);
 }
 
 // The page about him stands at a fixed place on the screen while the view follows him: 30 / zoom - 16 points above the middle. With the camera
@@ -112,7 +143,41 @@ static bool film(void) { return g_layout.film != 0; }                       // s
 bool camera_moving(void) { return g_speed.x || g_speed.y; }
 bool camera_away(void) { return g_away; }
 Square camera_middle(void *world) { const float *at = &AT(float, world, World_accurateTranslation); return (Square){ (int)floorf(at[0]), (int)floorf(at[1]) }; }
+void camera_follow(void *world) {                // because the player asked for him
+    g_free = false;
+    g_window.waits = g_window.shown = false;
+    SEND(world, "setFollowingBlockhead:", 1);
+}
+void camera_stay_tick(const Scene *s) {          // every tick with a world, before anything else
+    if (!g_ok || !g_set_follow || !s->world || !s->ui) { g_free = false; g_whom = NULL; return; }
+    const float *at = &AT(float, s->world, World_accurateTranslation);
+    if (!g_layout.stay || (g_whom && s->head != g_whom)) { g_free = g_window.waits = g_window.shown = false; }
+    g_whom = s->head;
+    if (!g_layout.stay) return;
+    const bool full = focus_window(s) == WINDOW_FULL;
+    if (g_window.waits) {
+        g_window.waits = false;
+        if (full) {
+            if (!g_window.shown) { g_free_at[0] = at[0]; g_free_at[1] = at[1]; }
+            g_window.shown = true;
+            float *goal = &AT(float, s->world, World_translationGoal);
+            goal[0] = g_window.x; goal[1] = g_window.y;
+            AT(char, s->world, World_translatingToGoal) = 1;
+        } else LOGD("camera", "the view stays: only something to look at at %.1f,%.1f", (double)g_window.x, (double)g_window.y);
+    }
+    if (g_window.shown && !full) {               // closed: back to where he was looking
+        g_window.shown = false;
+        if (g_free) {
+            float *goal = &AT(float, s->world, World_translationGoal);
+            goal[0] = g_free_at[0]; goal[1] = g_free_at[1];
+            AT(char, s->world, World_translatingToGoal) = 1; AT(char, s->world, World_followingBlockhead) = 0;
+        }
+    }
+    if (camera_moving() || AT(char, s->view, GameView_scrolling)) { if (!g_free) LOGD("camera", "from here on the view stays"); g_free = true; }
+    if (AT(char, s->world, World_followingBlockhead)) g_free = false;      // the game's own reasons that do not ask
+}
 void camera_home(const Scene *s) {
+    g_free = g_window.waits = g_window.shown = false;
     g_away = false;
     g_speed = (Dir){ 0, 0 };
     SEND(s->world, "setFollowingBlockhead:", 1);
@@ -127,9 +192,10 @@ void camera_check(void *view, float dt) {
     AT(char, view, GameView_scrolling) = AT(char, view, GameView_pinching) = 0;
     LOGI("camera", "nobody held the view any more: let go");
 }
-void camera_forget(void) { g_away = false; g_speed = (Dir){ 0, 0 }; }
+void camera_forget(void) { g_free = false; g_away = false; g_speed = (Dir){ 0, 0 }; }
 void camera_after_window(const Scene *s) {
     const float *at = &AT(float, s->world, World_accurateTranslation);
+    if (g_layout.stay && g_free) return;         // camera_stay_tick() takes it back
     if (!g_ok || !g_away || fabsf(at[0] - g_left_at[0]) + fabsf(at[1] - g_left_at[1]) > 0.5f) camera_home(s);               // the window has moved it
 }
 void camera_tick(const Scene *s, Dir push, bool walking) {
@@ -150,7 +216,7 @@ void camera_tick(const Scene *s, Dir push, bool walking) {
         SEND(s->world, "updateTranslationDueToPinchOrPan:", bits(g_speed.x * s->dt), bits(g_speed.y * s->dt));             // ... so far; the game keeps it inside the world
     } else if (g_away && film()) SEND(s->world, "stopFollowingOrTranslatingToGoal");
     else if (g_away && AT(char, s->world, World_followingBlockhead)) g_away = false;                                    // he walks, or it is another one
-    else if (g_away && s->head && (walking || (g_layout.back == BACK_ONCE && g_rest > BACK_AFTER_S))) camera_home(s);
+    else if (g_away && s->head && (walking || (g_layout.back == BACK_ONCE && !g_layout.stay && g_rest > BACK_AFTER_S))) camera_home(s);
     const float *at = &AT(float, s->world, World_accurateTranslation);
     g_left_at[0] = at[0]; g_left_at[1] = at[1];
 }
@@ -167,5 +233,6 @@ bool camera_setup(uintptr_t app) {
     *(void **)&g_page_middle = so_hook_arm_keep(app + know[6].at, (void *)page_middle);
     *(void **)&g_page = so_hook_arm_keep(app + know[7].at, (void *)page);
     *(void **)&g_zoom_to = so_hook_arm_keep(app + know[8].at, (void *)zoom_to);
+    if (*(const uint32_t *)(app + 0x5da250) >> 16 == 0xe24d || *(const uint32_t *)(app + 0x5da250) >> 16 == 0xe92d) *(void **)&g_set_follow = so_hook_arm_keep(app + 0x5da250, (void *)set_follow); else LOGW("camera", "the view cannot stay");
     return g_ok = g_set != NULL;
 }

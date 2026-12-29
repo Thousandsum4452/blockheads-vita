@@ -4,6 +4,7 @@
 #include "../../libs/libdeflate/libdeflate.h"
 #include "../android/vfs.h"
 #include "../core/log.h"
+#include "../platform/platform.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,6 +77,8 @@ void *libs_take(int i, size_t *size) {
     *size = made ? m->size : 0;
     return made;
 }
+// What the game reads next is 8 MB of tables for all languages, in one go (0.6 s). Until then there is time enough: the graphics are started first.
+static void *next_file(void *unused) { (void)unused; plat_helper_thread("a file ahead"); vfs_ahead_once("/System/icu/icu.dat"); return NULL; }
 void libs_end(void) {
     if (!g_running) return;
     pthread_mutex_lock(&g_m);
@@ -86,4 +89,11 @@ void libs_end(void) {
     for (int i = 0; i < g_n; i++) { free(g_read[i]); g_read[i] = NULL; }
     libdeflate_free_decompressor(g_d); g_d = NULL;
     g_running = false;
+    pthread_attr_t a;
+    pthread_t t;
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, 128 * 1024);
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    pthread_create(&t, &a, next_file, NULL);
+    pthread_attr_destroy(&a);
 }

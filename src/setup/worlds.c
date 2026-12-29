@@ -228,7 +228,9 @@ static void copy_map(const char *from, const char *to) {
     }
     if (dir) closedir(dir);
 }
-static int from_folder(const char *path, int depth) {                      // the worlds in there, at any depth that makes sense
+static int from_zip(const char *path);
+#define DEEP 10                                  // "Extract all" on a PC puts a folder around a folder; the saves folder of a phone is five deep itself
+static int from_folder(const char *path, int depth) {                      // the worlds in there, at any depth that makes sense; zips, too
     char p[PATH + 300], q[PATH], id[ID + 1];
     int n = 0;
     snprintf(p, sizeof p, "%s/world_db/data.mdb", path);
@@ -244,11 +246,14 @@ static int from_folder(const char *path, int depth) {                      // th
         free(d.p);
         return n;
     }
-    DIR *dir = depth < 6 ? opendir(path) : NULL;
+    DIR *dir = depth < DEEP ? opendir(path) : NULL;
     for (struct dirent *e; dir && (e = readdir(dir));) {
         if (e->d_name[0] == '.') continue;
         snprintf(p, sizeof p, "%s/%s", path, e->d_name);
-        if (strlen(p) < PATH - 40 && is_dir(p)) n += from_folder(p, depth + 1);
+        const size_t l = strlen(e->d_name);
+        if (strlen(p) >= PATH - 40) continue;
+        if (is_dir(p)) n += from_folder(p, depth + 1);
+        else if (depth < DEEP - 1 && l > 4 && !strcasecmp(e->d_name + l - 4, ".zip")) n += from_zip(p);
     }
     if (dir) closedir(dir);
     return n;
@@ -523,7 +528,7 @@ BackupResult worlds_put_back(const char *folder, char id[ID + 1]) {
     clear_fresh();
     const int was = the_ids(before);
     snprintf(p, sizeof p, "%s/backups/%s", plat_data_dir(), folder);
-    const bool ok = from_folder(p, 5) == 1;      // 5: that folder only
+    const bool ok = from_folder(p, DEEP - 1) == 1;                          // that folder only
     id[0] = 0;
     for (int i = 0, n = ok ? the_ids(after) : 0; i < n; i++) { bool old = false; for (int k = 0; k < was && !old; k++) old = !strcmp(before[k], after[i]); if (!old) strcpy(id, after[i]); }
     if (id[0]) {                                 // the pictures of its map belong in app/maps
@@ -609,6 +614,17 @@ void worlds_maps(void) {
     if (moved) LOGI("worlds", "the maps of %d worlds have moved to app/maps", moved);
 }
 
+static int contents(const char *path, char *to, size_t n) {               // how much is in a folder, and the first names of it, for the log
+    int things = 0;
+    DIR *dir = opendir(path);
+    for (struct dirent *e; dir && (e = readdir(dir));) {
+        if (e->d_name[0] == '.') continue;
+        const size_t l = strlen(to);
+        if (things++ < 6 && l + 40 < n) snprintf(to + l, n - l, "%s%.32s", l ? ", " : "", e->d_name);
+    }
+    if (dir) closedir(dir);
+    return things;
+}
 void worlds_run(SetupProgress progress) {
     static const char readme[] = "Worlds for Blockheads Vita\r\n\r\n"
         "ADD A WORLD: put its folder, or a zip of it, right here (next to this text). It is added at the next start of the game,\r\n"
@@ -650,8 +666,10 @@ void worlds_run(SetupProgress progress) {
         // Moved first: one that cannot be moved would come in again at every start.
         if (rename(p, q) != 0) { LOGW("worlds", "%s could not be moved to added, so it is left alone", names[i]); continue; }
         if (!(zip ? from_zip(q) : from_folder(q, 0))) {
-            LOGW("worlds", "%s: no world found in it", names[i]);
-            rename(q, p);
+            char what[200] = "";
+            const int things = zip ? 0 : contents(q, what, sizeof what);
+            LOGW("worlds", "%s: no world found in it%s%s", names[i], zip ? "" : things ? "; in it: " : "; it is empty", what);
+            if (zip || things) rename(q, p);     // an empty folder stays in "added": looking at it at every start is of no use
         }
     }
 

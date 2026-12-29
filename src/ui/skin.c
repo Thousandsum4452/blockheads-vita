@@ -150,7 +150,9 @@ bool skin_open(void) {
 static SkinQuad g_quad[QUADS];
 static int g_n;
 static float g_scale = 1, g_mid_x, g_mid_y;      // of what is painted at the moment: a button that was just pressed is a little smaller
-void skin_begin(void) { g_n = 0; g_full = false; g_scale = 1; }
+static float g_cover[4];                         // the inside of a large window, where nothing shines through; no width: there is none
+bool skin_cover(float to[4]) { memcpy(to, g_cover, sizeof g_cover); return g_n > 0 && g_cover[2] > 0; }
+void skin_begin(void) { g_cover[2] = 0; g_n = 0; g_full = false; g_scale = 1; }
 bool skin_end(void) {                            // false: it has to be painted once more
     if (!g_full) return true;
     start_over();
@@ -281,6 +283,7 @@ static void round_box(float x, float y, float w, float h, float edge, int r, boo
 void skin_window(float x, float y, float w, float h, const char *title) {
     if (!g_there) return;
     round_box(x, y, w, h, title || h >= 100 ? 3 : 2, title ? 8 : 7, title != NULL);
+    if (title && w * h > 200000 && x >= 0 && y >= 0 && x + w <= 960 && y + h <= 544) { g_cover[0] = roundf(x) + 9; g_cover[1] = roundf(y) + 9; g_cover[2] = roundf(w) - 18; g_cover[3] = roundf(h) - 18; }
     if (title) skin_fit(x + w / 2, y + 24, title, SKIN_SIZE, 1, SKIN_WHITE, w - 30);
 }
 

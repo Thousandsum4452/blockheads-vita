@@ -5,3 +5,4 @@
 bool page_setup(uintptr_t app);
 void page_tick(const Scene *s);
 void page_forget(void);                          // the world is about to go
+bool page_top(float *x, float *y);               // where the page about him begins on the screen (hud.c puts the clock there)

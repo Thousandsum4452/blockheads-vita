@@ -18,9 +18,12 @@
 #include "../../core/log.h"
 #include "../../game/autosave.h"
 #include "../../game/ground.h"
+#include "../../game/light.h"
+#include "../../game/sun.h"
 #include "../../game/controls.h"
 #include "../../game/fast_png.h"
 #include "../../game/trim.h"
+#include "../../game/graphics.h"
 #include "../../game/behind.h"
 #include "../../game/kept.h"
 #include "../../game/game.h"
@@ -28,6 +31,7 @@
 #include "../../game/parts.h"
 #include "../../gfx/egl.h"
 #include "../../gfx/gl_vita.h"
+#include "../../gfx/pairs.h"
 #include "../../gfx/queue.h"
 #include "../../gfx/still.h"
 #include "../../android/writer.h"
@@ -52,7 +56,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define APP_VERSION "0.11.4 (alpha)"
+#define APP_VERSION "0.12.4 (alpha)"
 #define SCREEN_W 960
 #define SCREEN_H 544
 
@@ -164,6 +168,40 @@ static void poll_touch(void) {
         if (g_fingers[k].used && !g_fingers[k].seen) { g_fingers[k].used = false; game_touch(TOUCH_UP, &(TouchPoint){ k, g_fingers[k].x, g_fingers[k].y }, 1); }
 }
 
+// ---- what the console says about its power, and the PS button ------------------------------------------------------------------------
+// The callback runs on a thread of its own: just before the console sleeps, after it woke up, and when the PS button is pressed.
+static int g_event[8];                           // the last events, for the log
+static unsigned g_events;
+static void event_is(int what) { const unsigned n = __atomic_load_n(&g_events, __ATOMIC_ACQUIRE); __atomic_store_n(&g_event[n & 7], what, __ATOMIC_RELEASE); __atomic_store_n(&g_events, n + 1, __ATOMIC_RELEASE); }
+static int power_event(int count, int arg, int what, void *unused) {
+    (void)count; (void)arg; (void)unused;
+    event_is(what);
+    return 0;
+}
+static int power_thread(SceSize n, void *p) {
+    (void)n; (void)p;
+    const SceUID cb = sceKernelCreateCallback("bh_power", 0, power_event, NULL);
+    if (cb < 0 || scePowerRegisterCallback(cb) < 0) { event_is(-1); return 0; }
+    for (;;) sceKernelDelayThreadCB(1000000);
+    return 0;
+}
+static void power_tick(void) {
+    static unsigned events;
+    static bool helped;
+    if (!helped) {
+        helped = true;
+        const SceUID t = sceKernelCreateThread("bh_power", power_thread, 100, 0x4000, 0, 0, NULL);
+        if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) LOGW("vita", "no thread for the console's power events: %#x", (unsigned)t);
+    }
+    for (const unsigned n = __atomic_load_n(&g_events, __ATOMIC_ACQUIRE); events != n; events++) {
+        if (n - events > 8) continue;
+        const unsigned what = (unsigned)__atomic_load_n(&g_event[events & 7], __ATOMIC_ACQUIRE);
+        LOGI("vita", "the console's power event: %#x", what);
+        // From the home screen the game is often closed for good, and nobody tells it. So everything is saved while there is still a moment.
+        if (what & SCE_POWER_CB_BUTTON_PS_PRESS && what != (unsigned)-1) autosave_hurry();
+    }
+}
+
 // ---- sticks and buttons ---------------------------------------------------------------------------------------------------
 static Stick g_stick[2];                         // left, right: see sticks.h
 static uint64_t g_woke;                          // when the Vita woke up, until the log has the sticks of that moment
@@ -243,10 +281,12 @@ static void save_power(const GameSpeed *s) {
 static void choose_picture(const GameSpeed *s) {
     static Picture auto_size;
     static int was;
-    if (g_layout.picture != PICTURE_AUTO) { auto_size = (Picture){ 0 }; was = 0; gfx_picture(g_layout.picture - PICTURE_SHARP); return; }
-    int step = picture_step(&auto_size, controls_in_world(), s->fps, (float)s->aim, s->work_ms, gfx_chip_ms());
-    if (step != was) LOGI("speed", "%.1f pictures a second, work %.1f ms, graphics chip %.1f ms: a %s picture", (double)s->fps, (double)s->work_ms, (double)gfx_chip_ms(), step > was ? "smaller" : "sharper");
-    gfx_picture(was = step);
+    if (g_layout.graphics != GRAPHICS_AUTO) { auto_size = (Picture){ 0 }; was = 0; return; }
+    const int step = picture_step(&auto_size, controls_in_world(), s->fps, (float)s->aim, s->work_ms, gfx_chip_ms());
+    if (step == was) return;
+    static const char *const name[] = { "high", "medium", "low", "low and smaller" };
+    LOGI("speed", "%.1f pictures a second, work %.1f ms, graphics chip %.1f ms: graphics %s", (double)s->fps, (double)s->work_ms, (double)gfx_chip_ms(), name[step]);
+    graphics_step(was = step);
 }
 
 // ---- what is done while the player is in the menu ----------------------------------------------------------------------------
@@ -332,10 +372,12 @@ int main(void) {
     sym_override_table(g_photo_syms);
     sym_override_table(g_egl_syms);
     sym_override_table(g_gl_vita_syms);
+    sym_override_table(g_pair_syms);
     g_trim_off = set.old_windows;
     g_behind_off = set.sky_first;
+    g_cover_off = set.menu_all;
     g_kept_off = set.hud_each;
-    if (!set.one_thread) gq_setup((const SymEntry *const[]){ g_gl_syms, g_gl_more_syms, g_gl_vita_syms }, 3, (const SymEntry *const[]){ g_gl_state_syms }, 1);
+    if (!set.one_thread) gq_setup((const SymEntry *const[]){ g_gl_syms, g_gl_more_syms, g_gl_vita_syms, g_pair_syms }, 4, (const SymEntry *const[]){ g_gl_state_syms }, 1);
     g_show_picture = show_picture;
     g_gfx_programs = programs_ready;
     g_game_progress = show_progress;
@@ -364,6 +406,7 @@ int main(void) {
         sceCtrlPeekBufferPositive(0, &pad, 1);
         bool keys = typing(&pad);
         if (!keys) poll_touch();
+        power_tick();
         if (keys) controls_pad(&(PadState){ 0 });
         else if (controls_ready()) poll_pad(&pad);
         else if ((pad.buttons ^ buttons_were) & SCE_CTRL_CIRCLE) game_key(4, (pad.buttons & SCE_CTRL_CIRCLE) != 0);      // Android's back
@@ -375,7 +418,7 @@ int main(void) {
 
         GameSpeed s = game_speed();
         if (s.worst_us / 1000.0f > worst_ms) worst_ms = (float)s.worst_us / 1000.0f;
-        if (s.count != seen) { seen = s.count; choose_picture(&s); if (g_layout.battery) save_power(&s); else if (g_speed_now) set_speed(0); }
+        if (s.count != seen) { seen = s.count; choose_picture(&s); gfx_picture(graphics_size()); if (g_layout.battery) save_power(&s); else if (g_speed_now) set_speed(0); }
         uint64_t now = plat_ms();
         static unsigned long shown_last;
         static uint64_t shown_at;
@@ -401,7 +444,8 @@ int main(void) {
             KeptUse b = kept_use();
             if (b.drawn + b.repeated) LOGI("speed", "buttons around the world: %.1f a picture drawn by the game, %.1f repeated", (double)b.drawn / n, (double)b.repeated / n);
             GroundUse g = ground_use();
-            if (g.built || g.spared) LOGI("speed", "the ground: %u blocks built, %u of them by another processor, %.1f ms each; %u had not changed", g.built, g.aside, g.built ? (double)g.us / 1000.0 / g.built : 0.0, g.spared);
+            if (g.built || g.spared) LOGI("speed", "the ground: %u blocks built, %u of them by another processor, %.1f ms each (%u before they were in view, %u of them only just); %u had not changed; the rest here: zoomed out %u, new %u, something had to be loaded %u, not all there %u; sides of the dark %u, now %u", g.built, g.aside, g.built ? (double)g.us / 1000.0 / g.built : 0.0, g.early, g.waited, g.spared, g.why[0], g.why[1], g.why[2], g.why[3], g.dark_was, g.dark_is);
+            if (g_light_use.spread + g_light_use.same) LOGI("speed", "lamps: %u worked out anew, %u made no difference, %u left to the game; sunlight %u times, %u squares", g_light_use.spread, g_light_use.same, g_light_use.slow, sun_use().runs, sun_use().squares);
             log_memory("running");
             t_report = now;
             shown_were = g_shown;

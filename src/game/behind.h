@@ -5,5 +5,6 @@
 // by the very picture that is being made, not by what we know about the world: a wall that is gone in this picture has the sky behind it in this picture.
 #include <stdbool.h>
 #include <stdint.h>
+extern bool g_cover_off;                         // settings.txt, behindmenu=draw: the world is drawn behind a large menu, too
 extern bool g_behind_off;                        // settings.txt, sky=first
 void behind_setup(uintptr_t app);

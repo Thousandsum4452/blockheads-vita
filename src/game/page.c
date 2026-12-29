@@ -86,6 +86,16 @@ void page_tick(const Scene *s) {
     text_of(AT(void *, AT(void *, page, BlockheadUI_titleTextView), MJTextView_string), name, sizeof name);
     if (strcmp(now, g_amount) || strcmp(name, had)) { snprintf(g_amount, sizeof g_amount, "%s", now); snprintf(had, sizeof had, "%s", name); number(); }
 }
+bool page_top(float *x, float *y) {              // the middle of the page's upper edge on the screen, in this picture; false: it is not open, or on its way
+    static float last;
+    if (!g_page || !AT(char, g_page, GameUIView_displayed)) { last = -1; return false; }
+    const Spot *pen = spot_of(AT(void *, g_page, BlockheadUI_nameEditButton)), *wide = spot_of(AT(void *, g_page, BlockheadUI_getWorkbenchButton));
+    if (!pen || !wide) { last = -1; return false; }
+    *x = wide->x + wide->w / 2; *y = pen->y;
+    const bool still = fabsf(*y - last) < 0.6f;
+    last = *y;
+    return still;
+}
 void page_forget(void) { if (g_button) SEND(g_button, "release"); g_button = g_page = g_wui = NULL; g_hidden = g_pressed = false; g_again = 0; }
 
 // ---- drawn after the pencil, and with fingers of its own ---------------------------------------------------------------------------

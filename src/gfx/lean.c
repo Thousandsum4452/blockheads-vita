@@ -36,6 +36,23 @@ const char *const lean_sums =
 "half4 bh_glow(half4 tex, half4 paint, half night, half how) { return tex * paint * lerp(H(1.0), night, how); }\n"
 "half4 bh_cloud(half4 tex, half4 behind, half4 front, half how) { return lerp(behind * tex.w, tex * front, how); }\n"
 "half4 bh_sky(half4 one, half4 two, half4 sun) { return lerp(one, two, sun.w) * half4(sun.xyz, H(1.0)); }\n"
+// Smooth blocks: how much of the light a side gets is worked out per corner ("front"), not per pixel with the small bumps in its surface. How
+// much it shines stays, or black stone would be black; pow() is three squares (within 6 percent up to a gloss of a half, white anyway above).
+"half bh_shine_simple(half lit, half gloss) {\n"
+"  half t = H(1.0) + gloss * (lit - H(1.0)) * H(0.85);\n  t = t * t; t = t * t; t = t * t;\n  return gloss * (t * H(0.3) + lit * H(0.4));\n}\n"
+"half4 bh_ground_simple(half4 tex, half4 lamp, half gloss, float front, half4 paint, half extra, float4 day) {\n"
+"  half lit = half(front), shine = bh_shine_simple(lit, gloss), less = H(1.0) - paint.w * H(0.5), more = paint.w * H(0.5);\n"
+"  half3 light = bh_light(lamp.xyz, lamp.w, day) * bh_warm(lit) + lamp.xyz * extra;\n"
+"  return half4((tex.xyz * paint.xyz + half3(shine, shine, shine)) * (light * less + half3(more, more, more)), (tex.w + shine) * less);\n}\n"
+"half4 bh_clear_simple(half4 tex, half4 lamp, half4 rough, float front, half4 paint, half extra, float4 day, float left) {\n"
+"  tex = tex * half(clamp((left * 1.01 - float(rough.z)) * 100.0, 0.0, 1.0));\n"
+"  half lit = half(front), shine = bh_shine_simple(lit, rough.w) * tex.w, less = H(1.0) - paint.w * H(0.5), more = paint.w * H(0.5);\n"
+"  half3 light = bh_light(lamp.xyz, lamp.w, day) * bh_warm(lit) + lamp.xyz * extra;\n"
+"  return half4((tex.xyz * paint.xyz + half3(shine, shine, shine)) * (light * less + half3(more, more, more)), tex.w);\n}\n"
+"half4 bh_thing_simple(half4 tex, half4 lamp, half gloss, float3 side, float3 from_light, half4 paint, float4 day) {\n"
+"  half lit = max(half(dot(side, from_light)) + H(0.36), H(0.2)), shine = bh_shine_simple(lit, gloss), plain = H(1.0) - paint.w;\n"
+"  half3 light = bh_light(lamp.xyz, lamp.w, day) * bh_warm(lit) * paint.w + half3(plain, plain, plain);\n"
+"  return half4((tex.xyz * paint.xyz + half3(shine, shine, shine)) * light, tex.w);\n}\n"
 "half4 bh_edge(float2 at) { half d = half(length(at - float2(0.5, 0.5)) * 1.35); return half4(H(0.0), H(0.0), H(0.0), d * d * d); }\n";
 
 #define LOOK(picture, place) "texture2D(" picture ", " place ")"
@@ -51,7 +68,11 @@ static const struct { const char *name; uint32_t vertex, fragment; bool places; 
     { "SkyBetter", 0x1e7c2739, 0x1d6a68aa, false, "bh_sky(" LOOK("texture", "outTexCoord.xy") ", " LOOK("texture", "outTexCoord.zw") ", sunColorCloudMix)" },
     { "Vignette", 0xb379b5ed, 0xf3f50577, false, "bh_edge(outTexCoord.xy)" },
 };
-static bool g_allowed[LEAN];
+static bool g_allowed[LEAN], g_simple_allowed[LEAN];
+static const char *const g_simple[LEAN] = {      // the same with smooth blocks, for GRAPHICS, BLOCK DETAIL off; none: it stays as it is
+    "bh_ground_simple(" LOOK("texture", "outTexCoord.xy") ", " LOOK("light_texture", "outLightTexCoord") ", " LOOK("destruct_texture", "outTexCoord.xy") ".w, outLightNormal.x, outPaintColor, outTexCoord.z, daylight)",
+    "bh_clear_simple(" LOOK("texture", "outTexCoord.xy") ", " LOOK("light_texture", "outLightTexCoord") ", " LOOK("destruct_texture", "outTexCoord.xy") ", outLightNormal.x, outPaintColor, outTexCoord.z, daylight, outGatherOpacity)",
+    "bh_thing_simple(" LOOK("texture", "outTexCoord") ", " LOOK("light_texture", "outLightTexCoord") ", " LOOK("destruct_texture", "outTexCoord") ".w, outNormal, outLightNormal, outPaintColor, daylight)" };
 
 static uint32_t sum_of(const char *s) {          // FNV-1a
     uint32_t h = 2166136261u;
@@ -64,7 +85,7 @@ int lean_find(const char *name) {
 }
 void lean_allow(int which) { g_allowed[which] = true; }
 static bool begins(const char *line, const char *word) { return !strncmp(line, word, strlen(word)); }
-char *lean_text(int which, const char *text, bool fragment) {
+static char *make_text(int which, const char *text, bool fragment, bool simple) {
     const uint32_t known = fragment ? g_lean[which].fragment : g_lean[which].vertex, is = sum_of(text);
     if (is != known) return NULL;
     const size_t room = strlen(text) + 1200;
@@ -81,13 +102,23 @@ char *lean_text(int which, const char *text, bool fragment) {
         l += n;
     }
     *p = 0;
-    if (fragment) snprintf(p, room - (size_t)(p - out), "void main() { gl_FragColor = %s; }\n", g_lean[which].sum);
+    if (fragment) snprintf(p, room - (size_t)(p - out), "void main() { gl_FragColor = %s; }\n", simple ? g_simple[which] : g_lean[which].sum);
     else if (g_lean[which].places) {             // after everything the game does: where in the large picture this corner is, and the light's share
         p = strrchr(out, '}');
         if (!p) { free(out); return NULL; }
-        strcpy(p, "    outTexCoord = vec3((texCoord.xy / 255.0 * 0.984375 + vec2(0.0078125, 0.0078125) + vec2(position.w, other.z)) / 32.0, texCoord.z / 255.0);\n}\n");
+        sprintf(p, "%s    outTexCoord = vec3((texCoord.xy / 255.0 * 0.984375 + vec2(0.0078125, 0.0078125) + vec2(position.w, other.z)) / 32.0, texCoord.z / 255.0);\n}\n", simple ? "    outLightNormal.x = max(normalize(outLightNormal).z + 0.385, 0.2);\n" : "");
     }
     return out;
+}
+char *lean_text(int which, const char *text, bool fragment) { return make_text(which, text, fragment, false); }
+char *lean_simple(int which, const char *text, bool fragment) { return g_simple[which] ? make_text(which, text, fragment, true) : NULL; }
+bool lean_has_simple(int which) { return g_simple[which] != NULL; }
+void lean_allow_simple(int which) { g_simple_allowed[which] = true; }
+bool lean_simple_allowed(int which) { return g_simple_allowed[which]; }
+int lean_which(const char *text, bool *fragment) {
+    const uint32_t is = sum_of(text);
+    for (int i = 0; i < LEAN; i++) if (g_lean[i].vertex == is || g_lean[i].fragment == is) { *fragment = g_lean[i].fragment == is; return i; }
+    return -1;
 }
 char *lean_for(const char *text) {
     const uint32_t is = sum_of(text);

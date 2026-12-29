@@ -1,5 +1,6 @@
 // See queue.h.
 #include "queue.h"
+#include "pairs.h"
 #include "../core/log.h"
 #include "../platform/platform.h"
 #include <malloc.h>
@@ -281,7 +282,7 @@ GqTape *gq_tape_end(bool again) {
         uint32_t *ids = g_tape_id[t - g_tapes];
         for (uint32_t at = 0; at < t->size && !t->spoiled;) {
             const Entry *e = (const Entry *)(const void *)(t->mem + at);
-            const uint32_t id = e->fn == WHAT(glBindTexture) ? A_TEXTURE | e->a[1] : e->fn == WHAT(glBindBuffer) ? A_BUFFER | e->a[1] : e->fn == WHAT(glUseProgram) ? A_PROGRAM | e->a[0] : 0;
+            const uint32_t id = e->fn == WHAT(glBindTexture) ? A_TEXTURE | e->a[1] : e->fn == WHAT(glBindBuffer) ? A_BUFFER | e->a[1] : e->fn == WHAT(glUseProgram) || e->fn == WHAT(pair_use) ? A_PROGRAM | e->a[0] : 0;
             int i = 0;
             while (i < t->nids && ids[i] != id) i++;
             if (id && i == t->nids) { if (t->nids == IDS) t->spoiled = true; else ids[t->nids++] = id; }

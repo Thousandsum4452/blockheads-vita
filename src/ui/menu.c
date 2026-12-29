@@ -120,10 +120,10 @@ void menu_buttons(uint32_t pressed, uint32_t held, float dt) {
     static float wait;
     static uint32_t were;
     static Item it[MENU_ITEMS];
-    const uint32_t arrows = 1u << PAD_UP | 1u << PAD_DOWN | 1u << PAD_LEFT | 1u << PAD_RIGHT;
-    uint32_t dir = pressed & arrows;
     const Menu *m = menu_now();
     if (!m) return;
+    const uint32_t arrows = 1u << PAD_UP | 1u << PAD_DOWN | 1u << PAD_LEFT | 1u << PAD_RIGHT | (m->turn ? 0 : 1u << PAD_L | 1u << PAD_R);         // L and R turn a page, or change what has the glow
+    uint32_t dir = pressed & arrows;
     if (dir || (held & arrows) != were) wait = 0.35f;
     else if ((held & arrows) && (wait -= dt) <= 0) { dir = held & arrows; wait = 0.10f; }
     were = held & arrows;
@@ -134,6 +134,8 @@ void menu_buttons(uint32_t pressed, uint32_t held, float dt) {
     if (pressed & (1u << PAD_CIRCLE | 1u << PAD_START)) { leave(it, n); return; }
     if (m->turn && ((pressed >> PAD_L | pressed >> PAD_R) & 1)) { game_sound("littlePop.wav", 1); m->turn(pressed >> PAD_R & 1 ? 1 : -1); return; }
     if (at < 0) return;
+    const int less = (int)(dir >> PAD_R & 1) - (int)(dir >> PAD_L & 1);
+    if (less) { if (it[at].kind != ITEM_BUTTON && it[at].kind != ITEM_ROW && (it[at].kind != ITEM_SWITCH || (less > 0) != (it[at].on != 0))) push(&it[at], less); return; }
     const int dx = (dir >> PAD_RIGHT & 1) - (dir >> PAD_LEFT & 1), dy = (dir >> PAD_DOWN & 1) - (dir >> PAD_UP & 1);
     if (dy) { if (!scroll(it, n, at, dy)) go(it, n, at, 0, dy); }
     else if (dx && (it[at].kind == ITEM_SLIDER || (!m->columns && it[at].kind != ITEM_BUTTON && it[at].kind != ITEM_ROW))) { if (it[at].kind != ITEM_SWITCH || (dx > 0) != (it[at].on != 0)) push(&it[at], dx); }

@@ -139,6 +139,17 @@ static void nap(void) {
     bionic_set_clock_offset_ms(bionic_clock_offset_ms() + atoll(strchr(e, ':') + 1) * 1000);
     printf("BH_NAP: %s s\n", strchr(e, ':') + 1);
 }
+// BH_PS=PICTURE: the PS button is pressed there.
+static void home(void) {
+    extern unsigned long g_swaps;
+    extern void autosave_hurry(void);
+    static bool done;
+    const char *e = getenv("BH_PS");
+    if (!e || done || g_swaps < strtoul(e, NULL, 10)) return;
+    done = true;
+    printf("BH_PS: picture %lu\n", g_swaps);
+    autosave_hurry();
+}
 // BH_TIRED="PICTURE:ENERGY": from then on everybody has only so much of it left, so that they can go to bed the way a player sends them.
 static void tire(const Scene *s) {
     extern unsigned long g_swaps;
@@ -150,6 +161,7 @@ static void tire(const Scene *s) {
     for (int i = 0, n = count_of(all); i < n; i++) {
         float *energy = (float *)(void *)((char *)item_at(all, i) + *objc_field("Blockhead", "state") + 44);
         printf("BH_TIRED: energy %.3f -> %s, can sleep %d", (double)*energy, c + 1, YES(item_at(all, i), "canSleepOnSpot"));
+        if (getenv("BH_HUNGRY")) energy[-1] = (float)atof(getenv("BH_HUNGRY"));           // the number before it: how full he is
         *energy = (float)atof(c + 1); printf(" -> %d\n", YES(item_at(all, i), "canSleepOnSpot"));
     }
 }
@@ -333,7 +345,7 @@ static void stuck(const Scene *s) {
     none = hints_last() || !s->head ? 0 : none + 1;
     if (none == 75 && many++ < 40) printf("STUCK %lu: the buttons have nothing to do. Open:%s; last buttons:%s\n", g_swaps, open, g_keys);
     away = windows || camera_away() || AT(char, s->world, objc_field("World", "followingBlockhead")) || !s->head ? 0 : away + 1;
-    if (away == 150 && many++ < 40) printf("STUCK %lu: the view stays away from him; last buttons:%s\n", g_swaps, g_keys);
+    if (away == 150 && many++ < 40) { const float *t = &AT(float, s->world, objc_field("World", "accurateTranslation")); Square me = AT(Square, s->head, objc_field("DynamicObject", "pos")); printf("STUCK %lu: the view stays away from him; it is at %.1f,%.1f, he at %d,%d; last buttons:%s\n", g_swaps, (double)t[0], (double)t[1], me.x, me.y, g_keys); }
     int c;
     const Spot *p = spots(&c);
     for (int k = 0; k < 8; k++) { bool still = false; for (int i = 0; i < c; i++) still |= p[i].object == cut[k].o && p[i].shown < 0.7f; if (!still) cut[k].o = NULL; }
@@ -448,7 +460,7 @@ static void costs(const Scene *s) {
     step = (step + 1) % 21;
 }
 void bench_controls(const Scene *s) {
-    rules(); nap();
+    rules(); nap(); home();
     stuck(s); state(s); hurt(s);
     if (s->head) ride(s);
     if (s->head) { lit(s); idle(s); }

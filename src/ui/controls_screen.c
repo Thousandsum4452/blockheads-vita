@@ -15,7 +15,7 @@
 #include <string.h>
 
 // ---- the two pages --------------------------------------------------------------------------------------------------------------------
-enum { DONE = 1, STANDARD, HOW_TO, OTHER, SPEED, BACK, PAGE, HEADS, HINTS, SEE, DRAW, TOUCHES, INFO, ARROWS, SIDE, STORE, DIRS, BUTTONS = DIRS + DIR_COUNT };
+enum { DONE = 1, STANDARD, HOW_TO, OTHER, SPEED, BACK, PAGE, HEADS, HINTS, SEE, DRAW, TOUCHES, ARROWS, SIDE, STORE, STAY, DIRS, BUTTONS = DIRS + DIR_COUNT };
 #define LEFT 48.0f
 #define RIGHT 492.0f
 #define VALUE_W 250.0f
@@ -58,9 +58,9 @@ static int options_items(Item *to) {
     to[n] = row(LEFT, 2, ITEM_PARTS, DRAW, "BASKETS, L / R"); to[n].names = draw; to[n].parts = 2; to[n++].on = g_layout.draw;
     to[n] = row(LEFT, 3, ITEM_PARTS, STORE, "STORE ALL"); to[n].names = store; to[n].parts = 2; to[n++].on = g_layout.store;
     to[n] = row(LEFT, 4, ITEM_SWITCH, TOUCHES, "TOUCH BUTTONS"); to[n].x += VALUE_W - 2 * ROW_H; to[n].w = 2 * ROW_H; to[n++].on = g_layout.touches == TOUCHES_ON;
-    to[n] = row(LEFT, 5, ITEM_VALUE, INFO, "INFO LINE"); to[n++].text = layout_info_text(g_layout.info);
     to[n] = row(RIGHT, 1, ITEM_PARTS, ARROWS, "SCREEN D-PAD"); to[n].names = shown; to[n].parts = 3; to[n++].on = g_layout.arrows;
     to[n] = row(RIGHT, 2, ITEM_PARTS, SIDE, "D-PAD SIDE"); to[n].names = sides; to[n].parts = 2; to[n++].on = side();
+    to[n] = row(RIGHT, 4, ITEM_SWITCH, STAY, "CAMERA STAYS"); to[n].x += VALUE_W - 2 * ROW_H; to[n].w = 2 * ROW_H; to[n++].on = g_layout.stay;
     return n + bottom(to + n, "BUTTONS");
 }
 static const char *about(int id) {
@@ -70,8 +70,8 @@ static const char *about(int id) {
     case DRAW: return "WHAT L AND R TAKE OUT OF A BASKET. GOLD: ONLY WHAT IS IN THE GOLD SLOT BESIDE IT. ALL: EVERY SLOT.";
     case STORE: return "WHAT STORE ALL PUTS INTO A CHEST OUT OF YOUR BASKETS. SAME ITEMS: ONLY WHAT THE CHEST ALREADY HAS SOME OF.";
     case TOUCHES: return "EXTRA BUTTONS FOR PLAYING WITH TOUCH ONLY: SAVE & QUIT, STORE ALL, THROW AWAY.";
-    case INFO: return "A SMALL LINE AT THE TOP: THE CLOCK AND THE BATTERY, WHERE YOU ARE, OR THE PICTURES A SECOND.";
     case ARROWS: return "THE BIG ARROWS FOR WALKING BY TOUCH. AUTO SHOWS THEM ONLY AFTER YOU TOUCH THE SCREEN. OFF: NEVER.";
+    case STAY: return "WHEN YOU LOOKED AWAY FROM HIM, THE CAMERA STAYS THERE: ALSO WHEN HE GOES TO BED, CRAFTS OR WORKS. WALK WITH THE STICK, AND IT IS BACK WITH HIM.";
     case SIDE: return "WHERE THOSE ARROWS ARE.";
     default: return "CHOOSE SOMETHING TO READ WHAT IT DOES.";
     }
@@ -106,7 +106,7 @@ static void change(int id, int step) {
     if (id == STANDARD) {                        // what is not on these pages stays
         const Layout was = g_layout;
         layout_default();
-        g_layout.loud = was.loud; g_layout.picture = was.picture; g_layout.rest = was.rest; g_layout.fps = was.fps; g_layout.battery = was.battery; g_layout.nohud = was.nohud; g_layout.film = was.film;
+        g_layout.loud = was.loud; g_layout.picture = was.picture; g_layout.graphics = was.graphics; g_layout.shine = was.shine; g_layout.glow = was.glow; g_layout.clouds = was.clouds; g_layout.edges = was.edges; g_layout.rest = was.rest; g_layout.fps = was.fps; g_layout.battery = was.battery; g_layout.nohud = was.nohud; g_layout.film = was.film;
         g_layout.crystals = was.crystals;
         arrows_told();
     }
@@ -120,8 +120,8 @@ static void change(int id, int step) {
     else if (id == SEE) turn(&g_layout.see, step, SEE_COUNT);
     else if (id == DRAW) turn(&g_layout.draw, step, DRAW_COUNT);
     else if (id == STORE) turn(&g_layout.store, step, STORE_COUNT);
+    else if (id == STAY) g_layout.stay = !g_layout.stay;
     else if (id == TOUCHES) turn(&g_layout.touches, 1, TOUCHES_COUNT);
-    else if (id == INFO) turn(&g_layout.info, step, INFO_COUNT);
     else if (id == ARROWS) { turn(&g_layout.arrows, step, ARROWS_COUNT); arrows_told(); }
     else if (id == SIDE) { void *a = arrows(); const bool r = step == STEP_PART + 1; if (a) SEND(a, "setRightSide:", r); keep("dpadRightSide", r); }
     layout_save();
@@ -218,7 +218,7 @@ static int page_lines(int page, const char **title, Line *l) {
     case 7:
         *title = "CREDITS";
         SAY("The Blockheads: David Frampton, Majic Jungle Software. For Android: Noodlecake Studios.", 2, 0);
-        SAY("Blockheads Vita: Thousandsum4452, with a lot of help from AI.", 1, 0);
+        SAY("Creator of the PS Vita port: Thousandsum4452, with a lot of help from AI.", 1, 0);
         SAY("Artist: Clammy_VI", 1, 0);
         SAY("vitaGL and vitaShaRK: Rinnegatamante. kubridge and SceShaccCgExt: bythos14.", 1, 0);
         SAY("reviveheads: Harkavya. taiHEN: yifanlu. VitaShell: TheFloW. And the VitaSDK team.", 1, 0);
